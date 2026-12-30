@@ -100,30 +100,16 @@ fn migration_file_that_fails_to_parse_matches_upstream() {
     let graph = serde_json::to_value(extracted.graph).unwrap();
     let golden: Value =
         serde_json::from_str(include_str!("fixtures/blood_migration/graph.golden.json")).unwrap();
-    let golden_ids: std::collections::BTreeSet<&str> = golden["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|node| node["id"].as_str().unwrap())
-        .collect();
-    let ours: std::collections::BTreeSet<&str> = graph["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|node| node["id"].as_str().unwrap())
-        .collect();
-    assert!(
-        golden_ids.is_subset(&ours),
-        "missing {:?}",
-        golden_ids.difference(&ours).collect::<Vec<_>>()
-    );
-    assert!(
-        !ours
-            .iter()
-            .any(|id| id.contains("with_capacity") || id.ends_with("_vec")),
-        "phantom Vec node in {ours:?}"
-    );
     let _ = fs::remove_dir_all(root);
+    assert_eq!(extracted.warnings, Vec::<String>::new());
+    assert_eq!(
+        strip(&graph["nodes"], false),
+        strip(&golden["nodes"], false)
+    );
+    assert_eq!(strip(&graph["links"], true), strip(&golden["links"], true));
+    assert_eq!(graph["graph"], golden["graph"]);
+    assert_eq!(graph["directed"], golden["directed"]);
+    assert_eq!(graph["multigraph"], golden["multigraph"]);
 }
 
 #[test]

@@ -10,16 +10,15 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::{Node as TsNode, Parser};
 
-use crate::grammars::Grammar;
+use crate::blood::syntax::named_children;
 use crate::ids::{file_stem, make_id};
 use crate::schema::{Confidence, Edge, FileExtraction, Node, RawCall};
-use crate::syntax::named_children;
 use std::sync::Arc;
 
 pub fn extract(path: &str, source: &str) -> Result<FileExtraction, String> {
     let mut parser = Parser::new();
     parser
-        .set_language(&Grammar::Blood.into())
+        .set_language(&tree_sitter_blood::LANGUAGE.into())
         .map_err(|error| error.to_string())?;
     let tree = parser
         .parse(source, None)

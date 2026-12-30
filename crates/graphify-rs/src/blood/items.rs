@@ -4,11 +4,12 @@ use tree_sitter::Node;
 
 use crate::blood::Extract;
 use crate::blood::names::{simple_type_name, test_name};
+use crate::blood::syntax::{children, named_children, text};
 use crate::blood::syntax::{
     find_body_block, kw_line, last_name_end, name_field, ns_segments, recovered_before_keyword,
 };
 use crate::ids::make_id;
-use crate::syntax::{children, named_children, starts_uppercase, text};
+use crate::syntax::starts_uppercase;
 
 const TYPE_DECLS: [&str; 6] = [
     "struct_item",

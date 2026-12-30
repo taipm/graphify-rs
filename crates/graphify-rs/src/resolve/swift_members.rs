@@ -130,13 +130,18 @@ fn promote_explicit_same_file(corpus: &mut FileExtraction) {
 }
 
 fn resolve_bare(corpus: &mut FileExtraction) {
+    let nodes_by_id: HashMap<&str, &crate::schema::Node> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_ref(), node))
+        .collect();
     let methods: HashMap<(String, String), String> = corpus
         .edges
         .iter()
         .filter(|edge| edge.relation.as_ref() == "method")
         .filter_map(|edge| {
-            let method = corpus.nodes.iter().find(|node| node.id == edge.target)?;
-            let owner = corpus.nodes.iter().find(|node| node.id == edge.source)?;
+            let method = nodes_by_id.get(edge.target.as_ref()).copied()?;
+            let owner = nodes_by_id.get(edge.source.as_ref()).copied()?;
             let name = method.label.trim_start_matches('.').trim_end_matches("()");
             Some((
                 (owner.label.to_string(), name.to_owned()),
