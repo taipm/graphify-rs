@@ -86,10 +86,10 @@ fn wins(incoming: &Edge, existing: &Edge) -> bool {
     if incoming.relation == "imports" && existing.relation == "calls" {
         return false;
     }
-    if rank(incoming.confidence) != rank(existing.confidence) {
-        return rank(incoming.confidence) > rank(existing.confidence);
-    }
     if incoming.relation == existing.relation {
+        if rank(incoming.confidence) != rank(existing.confidence) {
+            return rank(incoming.confidence) > rank(existing.confidence);
+        }
         return true;
     }
     incoming.relation.as_str() > existing.relation.as_str()

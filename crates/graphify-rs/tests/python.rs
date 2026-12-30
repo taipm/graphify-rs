@@ -220,6 +220,59 @@ fn classes_inheritance_methods_nested_functions_decorators_annotations_and_impor
 }
 
 #[test]
+fn nested_function_annotations_are_not_references() {
+    let corpus = Corpus::empty("nested-ann");
+    fs::write(
+        corpus.0.join("mod.py"),
+        "class Base:\n    pass\n\ndef outer(value: Base) -> Base:\n    def inner(item: Base) -> Base:\n        return item\n    return inner(value)\n",
+    )
+    .unwrap();
+    let graph = corpus.extract().graph;
+    let outer = graph
+        .nodes
+        .iter()
+        .find(|node| node.label == "outer()")
+        .map(|node| node.id.clone());
+    let inner = graph
+        .nodes
+        .iter()
+        .find(|node| node.label == "inner()")
+        .map(|node| node.id.clone());
+    let base = graph
+        .nodes
+        .iter()
+        .find(|node| node.label == "Base")
+        .map(|node| node.id.clone());
+    let (Some(outer), Some(inner), Some(base)) = (outer, inner, base) else {
+        panic!("missing nodes");
+    };
+    assert!(
+        graph.links.iter().any(|edge| {
+            edge.source == outer
+                && edge.target == base
+                && edge.relation == "references"
+                && matches!(
+                    edge.context.as_deref(),
+                    Some("parameter_type" | "return_type")
+                )
+        }),
+        "top-level annotation missing"
+    );
+    assert!(
+        graph.links.iter().all(|edge| {
+            !(edge.source == inner
+                && edge.relation == "references"
+                && matches!(
+                    edge.context.as_deref(),
+                    Some("parameter_type" | "return_type" | "generic_arg")
+                ))
+        }),
+        "nested annotation leaked: {:?}",
+        graph.links
+    );
+}
+
+#[test]
 fn aliased_and_relative_imports_resolve_across_files() {
     let corpus = Corpus::empty("aliases");
     fs::write(

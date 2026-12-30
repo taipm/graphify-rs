@@ -183,7 +183,6 @@ impl<'t> Extractor<'t> {
                     .or_default()
                     .insert(name.to_owned(), id.clone());
                 self.scope_parents.insert(id.clone(), parent.to_owned());
-                self.annotate(target, &id, line);
                 if let Some(body) = target.child_by_field_name("body") {
                     self.nested(body, &id);
                     self.bodies.push((id, body));
