@@ -116,6 +116,8 @@ fn language_name(language: Language) -> &'static str {
         Language::Python => "python",
         Language::Blood => "blood",
         Language::Swift => "swift",
+        Language::TypeScript => "typescript",
+        Language::Config => "config",
     }
 }
 

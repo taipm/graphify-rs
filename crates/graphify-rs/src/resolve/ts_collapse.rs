@@ -120,6 +120,18 @@ fn wins(incoming: &Edge, existing: &Edge) -> bool {
     if incoming.relation == "imports" && existing.relation == "calls" {
         return false;
     }
+    if incoming.target.starts_with("ref_")
+        && incoming.relation == "re_exports"
+        && existing.relation == "imports_from"
+    {
+        return false;
+    }
+    if incoming.target.starts_with("ref_")
+        && incoming.relation == "imports_from"
+        && existing.relation == "re_exports"
+    {
+        return true;
+    }
     if reverse && incoming.relation == existing.relation {
         return false;
     }

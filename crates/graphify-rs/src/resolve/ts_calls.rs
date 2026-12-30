@@ -74,6 +74,123 @@ pub fn resolve(corpus: &mut FileExtraction) {
         }
     }
     corpus.edges.extend(extra);
+    retarget_type_calls(corpus);
+    attribute_underscore_callers(corpus);
+}
+
+fn retarget_type_calls(corpus: &mut FileExtraction) {
+    let types: HashSet<String> = corpus
+        .nodes
+        .iter()
+        .filter(|node| node.callable_class)
+        .map(|node| node.id.clone())
+        .collect();
+    let functions: Vec<(String, String, String)> = corpus
+        .nodes
+        .iter()
+        .filter(|node| node.callable && !node.callable_class && !node.label.starts_with('.'))
+        .map(|node| {
+            (
+                node.source_file.clone(),
+                crate::ids::normalize_id(node.label.trim_end_matches("()")),
+                node.id.clone(),
+            )
+        })
+        .collect();
+    let type_files: HashMap<String, (String, String)> = corpus
+        .nodes
+        .iter()
+        .filter(|node| node.callable_class)
+        .map(|node| {
+            (
+                node.id.clone(),
+                (
+                    node.source_file.clone(),
+                    crate::ids::normalize_id(&node.label),
+                ),
+            )
+        })
+        .collect();
+    for edge in &mut corpus.edges {
+        if edge.relation != "calls" || !types.contains(&edge.target) {
+            continue;
+        }
+        let Some((file, name)) = type_files.get(&edge.target) else {
+            continue;
+        };
+        let type_label = corpus
+            .nodes
+            .iter()
+            .find(|node| node.id == edge.target)
+            .map(|node| node.label.clone())
+            .unwrap_or_default();
+        let matches: Vec<&String> = functions
+            .iter()
+            .filter(|(source, label, id)| {
+                source == file
+                    && label == name
+                    && corpus.nodes.iter().any(|node| {
+                        node.id == *id && node.label.trim_end_matches("()") != type_label
+                    })
+            })
+            .map(|(_, _, id)| id)
+            .collect();
+        if let [id] = matches.as_slice() {
+            edge.target = (*id).clone();
+        }
+    }
+}
+
+fn attribute_underscore_callers(corpus: &mut FileExtraction) {
+    let nodes: Vec<(String, String, String)> = corpus
+        .nodes
+        .iter()
+        .map(|node| {
+            (
+                node.id.clone(),
+                node.label.clone(),
+                node.source_file.clone(),
+            )
+        })
+        .collect();
+    let mut extra = Vec::new();
+    for edge in &corpus.edges {
+        if edge.relation != "calls" || edge.confidence != crate::schema::Confidence::Extracted {
+            continue;
+        }
+        let Some((_, label, source_file)) = nodes.iter().find(|(id, _, _)| id == &edge.source)
+        else {
+            continue;
+        };
+        if !label.starts_with('_') {
+            continue;
+        }
+        let stem = crate::ids::file_stem(source_file);
+        let name = label.trim_end_matches("()");
+        let plain = crate::ids::make_id(&[&stem, name]);
+        if plain == edge.source {
+            continue;
+        }
+        if !nodes
+            .iter()
+            .any(|(id, _, file)| id == &plain && file == source_file)
+        {
+            continue;
+        }
+        let target_file = nodes
+            .iter()
+            .find(|(id, _, _)| id == &edge.target)
+            .map(|(_, _, file)| file.as_str())
+            .unwrap_or("");
+        if target_file == source_file {
+            continue;
+        }
+        let mut copy = edge.clone();
+        copy.source = plain;
+        copy.confidence_score = None;
+        extra.push(copy);
+    }
+    corpus.edges.extend(extra);
 }
 
 fn provisional_site(seen: &Edge, edge: &Edge, callee: &str, corpus: &FileExtraction) -> bool {

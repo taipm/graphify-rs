@@ -67,6 +67,35 @@ fn field_types(root: Node, source: &str) -> HashMap<String, String> {
                 .entry(text(name, source).to_owned())
                 .or_insert(type_name);
         }
+        if node.kind() == "method_definition"
+            && node
+                .child_by_field_name("name")
+                .is_some_and(|name| text(name, source) == "constructor")
+            && let Some(params) = node.child_by_field_name("parameters")
+        {
+            for param in named_children(params) {
+                if !named_children(param)
+                    .into_iter()
+                    .any(|child| matches!(child.kind(), "accessibility_modifier" | "readonly"))
+                {
+                    continue;
+                }
+                let Some(pattern) = param.child_by_field_name("pattern") else {
+                    continue;
+                };
+                let Some(annotation) = param.child_by_field_name("type") else {
+                    continue;
+                };
+                if pattern.kind() != "identifier" {
+                    continue;
+                }
+                if let Some(type_name) = bare_type(annotation, source) {
+                    table
+                        .entry(text(pattern, source).to_owned())
+                        .or_insert(type_name);
+                }
+            }
+        }
         stack.extend(crate::syntax::children(node));
     }
     table
@@ -115,6 +144,30 @@ fn bare_type(annotation: Node, source: &str) -> Option<String> {
     let named: Vec<Node> = named_children(annotation);
     match named.as_slice() {
         [only] if only.kind() == "type_identifier" => Some(text(*only, source).to_owned()),
-        _ => None,
+        _ => union_type(annotation, source),
     }
+}
+
+fn union_type(annotation: Node, source: &str) -> Option<String> {
+    let inner = named_children(annotation);
+    let [union] = inner.as_slice() else {
+        return None;
+    };
+    if union.kind() != "union_type" {
+        return None;
+    }
+    let mut found = None;
+    for child in named_children(*union) {
+        if child.kind() == "type_identifier" {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(text(child, source).to_owned());
+        } else if !matches!(text(child, source), "undefined" | "null" | "void")
+            && child.kind() != "literal_type"
+        {
+            return None;
+        }
+    }
+    found
 }

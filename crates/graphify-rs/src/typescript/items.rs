@@ -36,7 +36,13 @@ impl<'t> Extractor<'t> {
             "lexical_declaration" | "variable_declaration" => self.lexical(node, parent_class),
             "internal_module" | "module" if node.is_named() => self.namespace(node),
             "enum_body" => self.enum_members(node, parent_class),
-            "public_field_definition" | "field_definition" => self.field_method(node, parent_class),
+            "public_field_definition" | "field_definition" => {
+                if !self.field_method(node, parent_class) {
+                    for child in children(node) {
+                        self.walk(child, None);
+                    }
+                }
+            }
             "property_signature" => self.property_signature(node, parent_class),
             "expression_statement" => self.expression(node),
             _ => {
@@ -131,7 +137,9 @@ impl<'t> Extractor<'t> {
         };
         if let Some(body) = node.child_by_field_name("body") {
             self.nested(body, &id);
-            self.bodies.push((id, body));
+            self.bodies.push((id.clone(), body));
+            let owner = parent_class.unwrap_or(&id);
+            self.member_assignments(body, owner, true);
         }
     }
 
@@ -163,6 +171,25 @@ impl<'t> Extractor<'t> {
                 self.destructured(child, name_node);
                 continue;
             }
+            if name_node.kind() == "array_pattern" {
+                let value = child.child_by_field_name("value").map(unwrap_value);
+                if exported
+                    || value.is_some_and(|value| {
+                        matches!(
+                            value.kind(),
+                            "object" | "array" | "call_expression" | "new_expression"
+                        )
+                    })
+                {
+                    let name = text(name_node, self.source);
+                    let line = line(child);
+                    let written = make_id(&[&self.stem, name]);
+                    let id = self.declare(&written, name, DeclKind::Var);
+                    self.add_node(&id, name, line, false, false);
+                    self.add_edge(&self.file_id.clone(), &id, "contains", line, None);
+                }
+                continue;
+            }
             if name_node.kind() != "identifier" {
                 continue;
             }
@@ -180,7 +207,8 @@ impl<'t> Extractor<'t> {
                 self.free.insert(name.to_owned(), id.clone());
                 if let Some(body) = value.and_then(|value| value.child_by_field_name("body")) {
                     self.nested(body, &id);
-                    self.bodies.push((id, body));
+                    self.bodies.push((id.clone(), body));
+                    self.member_assignments(body, &id, true);
                 }
             } else if exported
                 || value.is_some_and(|value| {
@@ -285,21 +313,21 @@ impl<'t> Extractor<'t> {
         }
     }
 
-    fn field_method(&mut self, node: Node<'t>, parent_class: Option<&str>) {
+    fn field_method(&mut self, node: Node<'t>, parent_class: Option<&str>) -> bool {
         let Some(parent) = parent_class else {
-            return;
+            return false;
         };
         let Some(name_node) = node
             .child_by_field_name("name")
             .or_else(|| node.child_by_field_name("property"))
         else {
-            return;
+            return false;
         };
         let Some(value) = node.child_by_field_name("value") else {
-            return;
+            return false;
         };
         if !FUNCTION_VALUES.contains(&value.kind()) {
-            return;
+            return false;
         }
         let name = text(name_node, self.source);
         let line = line(node);
@@ -310,8 +338,11 @@ impl<'t> Extractor<'t> {
             .entry((parent.to_owned(), name.to_owned()))
             .or_insert(id.clone());
         if let Some(body) = value.child_by_field_name("body") {
-            self.bodies.push((id, body));
+            self.nested(body, &id);
+            self.bodies.push((id.clone(), body));
+            self.member_assignments(body, parent, true);
         }
+        true
     }
 
     fn member_id(&self, node: Node<'t>, parent: &str, name: &str) -> String {

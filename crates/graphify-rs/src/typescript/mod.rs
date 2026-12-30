@@ -1,10 +1,12 @@
 // Ported from graphify/extract.py:1633-1679, graphify/extract.py:2592-2632
 // and graphify/extractors/engine.py:11558-11640
 
+mod assign;
 mod call_help;
 mod calls;
 mod cjs;
 mod config;
+mod dynamic;
 mod imports;
 mod items;
 mod nested;
@@ -56,6 +58,15 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     edges.extend(call_edges);
     types::extract(tree.root_node(), source, path, &nodes, &mut edges);
     rationale::extract(path, source, &file_id, &mut nodes, &mut edges);
+    dynamic::extract(
+        root,
+        path,
+        source,
+        tree.root_node(),
+        &file_id,
+        &mut nodes,
+        &mut edges,
+    );
     module_indirect(
         tree.root_node(),
         source,

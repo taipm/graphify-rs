@@ -133,11 +133,24 @@ fn walk(
             | "function_expression"
             | "function"
             | "generator_function"
-    ) && node
-        .child_by_field_name("body")
-        .is_some_and(|body| file.bodies.iter().any(|(_, owned)| owned.id() == body.id()))
-    {
-        return;
+    ) {
+        let tracked = node
+            .child_by_field_name("body")
+            .is_some_and(|body| file.bodies.iter().any(|(_, owned)| owned.id() == body.id()));
+        let nested_declaration = matches!(
+            node.kind(),
+            "function_declaration" | "generator_function_declaration"
+        );
+        let closure = matches!(
+            node.kind(),
+            "arrow_function" | "function_expression" | "function" | "generator_function"
+        );
+        if tracked {
+            return;
+        }
+        if !closure && !nested_declaration && node.kind() != "method_definition" {
+            return;
+        }
     }
     match node.kind() {
         "call_expression" | "new_expression" => call(file, node, caller, edges, raw_calls),
@@ -171,6 +184,9 @@ fn call(
     match function.kind() {
         "identifier" | "type_identifier" => {
             let written = text(function, file.source);
+            if shadowed(function, written, file.source) {
+                return;
+            }
             let callee = file
                 .import_aliases
                 .get(written)

@@ -44,7 +44,9 @@ pub fn resolve_specifier(root: &Path, from_file: &str, raw: &str) -> Option<Stri
 }
 
 pub fn external_id(raw: &str) -> String {
-    let package = if raw.starts_with('@') {
+    let package = if raw.starts_with('.') {
+        raw.to_owned()
+    } else if raw.starts_with('@') {
         raw.split('/').take(2).collect::<Vec<_>>().join("/")
     } else {
         raw.split('/').next().unwrap_or(raw).to_owned()

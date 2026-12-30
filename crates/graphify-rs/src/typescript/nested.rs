@@ -22,15 +22,72 @@ impl<'t> Extractor<'t> {
     }
 
     fn nested_named(&mut self, body: Node<'t>, owner: &str, named: bool) {
+        let mut planned = Vec::new();
         if named {
-            self.returned_methods(body, owner);
+            self.direct_callables(body, owner, &mut planned);
         }
         for child in children(body) {
-            self.nested_walk(child, owner, named);
+            if let Some((_, function, id)) =
+                planned.iter().find(|(node, _, _)| node.id() == child.id())
+            {
+                let function = *function;
+                let id = id.clone();
+                if let Some(inner) = function.child_by_field_name("body") {
+                    self.nested_named(inner, &id, true);
+                    self.bodies.push((id.clone(), inner));
+                    self.member_assignments(inner, &id, true);
+                }
+                continue;
+            }
+            self.nested_walk(child, owner, &planned);
         }
     }
 
-    fn returned_methods(&mut self, body: Node<'t>, owner: &str) {
+    fn direct_callables(
+        &mut self,
+        body: Node<'t>,
+        owner: &str,
+        planned: &mut Vec<(Node<'t>, Node<'t>, String)>,
+    ) {
+        if body.kind() == "statement_block" {
+            for statement in crate::syntax::named_children(body) {
+                if statement.kind() != "lexical_declaration"
+                    || !statement
+                        .child(0)
+                        .is_some_and(|child| child.kind() == "const")
+                {
+                    continue;
+                }
+                for child in children(statement) {
+                    if child.kind() != "variable_declarator" {
+                        continue;
+                    }
+                    let Some(name_node) = child.child_by_field_name("name") else {
+                        continue;
+                    };
+                    if name_node.kind() != "identifier" {
+                        continue;
+                    }
+                    let Some(value) = child.child_by_field_name("value").map(unwrap_value) else {
+                        continue;
+                    };
+                    if FUNCTION_VALUES.contains(&value.kind()) {
+                        let name = text(name_node, self.source);
+                        let id = self.scoped_callable(child, owner, name);
+                        planned.push((statement, value, id));
+                    }
+                }
+            }
+        }
+        self.returned_methods(body, owner, planned);
+    }
+
+    fn returned_methods(
+        &mut self,
+        body: Node<'t>,
+        owner: &str,
+        planned: &mut Vec<(Node<'t>, Node<'t>, String)>,
+    ) {
         let Some(object) = returned_object(body) else {
             return;
         };
@@ -73,11 +130,12 @@ impl<'t> Extractor<'t> {
             if counts.get(&name) != Some(&1) || normalize_id(&name).is_empty() {
                 continue;
             }
-            self.returned_method(function, owner, &name);
+            let id = self.returned_method(function, owner, &name);
+            planned.push((function, function, id));
         }
     }
 
-    fn returned_method(&mut self, function: Node<'t>, owner: &str, name: &str) {
+    fn returned_method(&mut self, function: Node<'t>, owner: &str, name: &str) -> String {
         let line = line(function);
         let base = make_id(&[owner, name]);
         let id = make_id(&[
@@ -97,42 +155,31 @@ impl<'t> Extractor<'t> {
         self.methods
             .entry((owner.to_owned(), name.to_owned()))
             .or_insert(id.clone());
-        if let Some(body) = function.child_by_field_name("body") {
-            self.nested_named(body, &id, true);
-            self.bodies.push((id, body));
-        }
+        id
     }
 
-    fn nested_walk(&mut self, node: Node<'t>, owner: &str, named: bool) {
-        if FUNCTION_TYPES.contains(&node.kind()) {
-            if let Some(name) = field_text(node, "name", self.source) {
-                self.nested_function(node, owner, name);
+    fn nested_walk(
+        &mut self,
+        node: Node<'t>,
+        owner: &str,
+        planned: &[(Node<'t>, Node<'t>, String)],
+    ) {
+        if let Some((_, function, id)) = planned.iter().find(|(item, _, _)| item.id() == node.id())
+        {
+            let function = *function;
+            let id = id.clone();
+            if let Some(body) = function.child_by_field_name("body") {
+                self.nested_named(body, &id, true);
+                if !self.bodies.iter().any(|(_, owned)| owned.id() == body.id()) {
+                    self.bodies.push((id.clone(), body));
+                }
+                self.member_assignments(body, &id, true);
             }
             return;
         }
-        if named
-            && node.kind() == "lexical_declaration"
-            && node.child(0).is_some_and(|child| child.kind() == "const")
-            && node.parent().is_some_and(|parent| {
-                parent.kind() == "statement_block" || parent.kind() == "program"
-            })
-        {
-            for child in children(node) {
-                if child.kind() != "variable_declarator" {
-                    continue;
-                }
-                let Some(name_node) = child.child_by_field_name("name") else {
-                    continue;
-                };
-                if name_node.kind() != "identifier" {
-                    continue;
-                }
-                let Some(value) = child.child_by_field_name("value").map(unwrap_value) else {
-                    continue;
-                };
-                if FUNCTION_VALUES.contains(&value.kind()) {
-                    self.scoped_callable(child, owner, text(name_node, self.source));
-                }
+        if FUNCTION_TYPES.contains(&node.kind()) {
+            if let Some(name) = field_text(node, "name", self.source) {
+                self.nested_function(node, owner, name);
             }
             return;
         }
@@ -143,7 +190,7 @@ impl<'t> Extractor<'t> {
             return;
         }
         for child in children(node) {
-            self.nested_walk(child, owner, named);
+            self.nested_walk(child, owner, planned);
         }
     }
 
@@ -157,13 +204,14 @@ impl<'t> Extractor<'t> {
         self.add_edge(owner, &id, "contains", line, None);
         if let Some(body) = node.child_by_field_name("body") {
             self.nested_named(body, &id, true);
-            self.bodies.push((id, body));
+            self.bodies.push((id.clone(), body));
+            self.member_assignments(body, &id, true);
         }
     }
 
-    fn scoped_callable(&mut self, node: Node<'t>, owner: &str, name: &str) {
+    fn scoped_callable(&mut self, node: Node<'t>, owner: &str, name: &str) -> String {
         if normalize_id(name).is_empty() {
-            return;
+            return String::new();
         }
         let line = line(node);
         let base = make_id(&[owner, name]);
@@ -181,14 +229,7 @@ impl<'t> Extractor<'t> {
             slot.metadata = Some(metadata);
         }
         self.add_edge(owner, &id, "contains", line, None);
-        let value = node
-            .child_by_field_name("value")
-            .map(unwrap_value)
-            .unwrap_or(node);
-        if let Some(body) = value.child_by_field_name("body") {
-            self.nested_named(body, &id, true);
-            self.bodies.push((id, body));
-        }
+        id
     }
 }
 

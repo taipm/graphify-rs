@@ -407,7 +407,20 @@ pub(super) fn lookup_export_ci(
         .filter(|((file, label), _)| file == target && crate::ids::normalize_id(label) == want)
         .map(|(_, id)| id.clone())
         .collect();
-    match folded.as_slice() {
+    if let [id] = folded.as_slice() {
+        return Some(id.clone());
+    }
+    let functions: Vec<String> = folded
+        .iter()
+        .filter(|id| {
+            corpus
+                .nodes
+                .iter()
+                .any(|node| node.id == **id && node.callable && !node.callable_class)
+        })
+        .cloned()
+        .collect();
+    match functions.as_slice() {
         [id] => Some(id.clone()),
         _ => None,
     }
