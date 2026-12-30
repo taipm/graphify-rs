@@ -45,10 +45,17 @@ pub fn file_stem(rel_path: &str) -> String {
 }
 
 pub fn decl_salt(name: &str) -> String {
-    let digest = Sha1::digest(name.as_bytes());
-    digest
+    sha1_prefix(name, 6)
+}
+
+pub fn short_salt(text: &str) -> String {
+    sha1_prefix(text, 3)
+}
+
+fn sha1_prefix(text: &str, bytes: usize) -> String {
+    Sha1::digest(text.as_bytes())
         .iter()
-        .take(6)
+        .take(bytes)
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }

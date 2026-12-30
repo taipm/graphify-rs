@@ -108,7 +108,8 @@ fn dedupe_edges(links: &mut Vec<Edge>) {
         let duplicate = identity(later) == identity(first);
         if duplicate {
             first.type_only &= later.type_only;
-            fold_also_seen(first, later);
+            let evidence = iter::once(evidence(later)).chain(mem::take(&mut later.also_seen));
+            fold_evidence(first, evidence);
         }
         duplicate
     });
@@ -118,12 +119,9 @@ fn identity(edge: &Edge) -> (&str, &str, &str) {
     (&edge.source, &edge.target, &edge.relation)
 }
 
-fn fold_also_seen(winner: &mut Edge, loser: &mut Edge) {
+pub(crate) fn fold_evidence(winner: &mut Edge, others: impl Iterator<Item = Evidence>) {
     let own = evidence(winner);
-    let candidates = mem::take(&mut winner.also_seen)
-        .into_iter()
-        .chain(iter::once(evidence(loser)))
-        .chain(mem::take(&mut loser.also_seen));
+    let candidates = mem::take(&mut winner.also_seen).into_iter().chain(others);
     let mut kept: Vec<Evidence> = Vec::new();
     for candidate in candidates {
         if !repeats(&candidate, &own) && !kept.contains(&candidate) {

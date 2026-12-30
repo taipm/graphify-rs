@@ -1,0 +1,66 @@
+// Ported from graphify/extract.py:15595-15695 and graphify/extract.py:16565-16586
+
+mod associated;
+mod calls;
+mod collisions;
+mod crates;
+mod members;
+mod modules;
+mod paths;
+mod proximity;
+mod scope;
+mod stubs;
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use crate::resolve::crates::Crates;
+use crate::schema::{FileExtraction, Origin, RustUseKind};
+
+pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction {
+    let mut corpus = FileExtraction::default();
+    for extraction in extractions {
+        corpus.nodes.extend(extraction.nodes);
+        corpus.edges.extend(extraction.edges);
+        corpus.raw_calls.extend(extraction.raw_calls);
+        corpus.rust_modules.extend(extraction.rust_modules);
+    }
+    let crates = Crates::new(root, &corpus.nodes);
+
+    collisions::disambiguate(&mut corpus);
+    let stubs = stubs::collect(&corpus);
+    modules::bind_imports(&mut corpus, &crates);
+    stubs::rewire(&mut corpus, &stubs, &crates);
+    calls::resolve(&mut corpus, &crates);
+    let resolved = members::resolve(&corpus);
+    corpus.edges.extend(resolved);
+    let resolved = associated::resolve(&corpus, &crates);
+    corpus.edges.extend(resolved);
+
+    finish(&mut corpus);
+    corpus
+}
+
+fn finish(corpus: &mut FileExtraction) {
+    corpus.raw_calls.clear();
+    corpus.edges.retain(|edge| {
+        edge.rust_use
+            .as_ref()
+            .is_none_or(|import| import.kind != RustUseKind::Group)
+    });
+    let declared: HashSet<&str> = corpus
+        .nodes
+        .iter()
+        .filter(|node| !node.source_file.is_empty())
+        .map(|node| node.id.as_str())
+        .collect();
+    for edge in &mut corpus.edges {
+        edge.origin = Some(Origin::Ast);
+        if declared.contains(edge.target.as_str()) {
+            edge.rust_use_path = None;
+        }
+    }
+    for node in &mut corpus.nodes {
+        node.origin = Some(Origin::Ast);
+    }
+}

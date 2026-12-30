@@ -34,10 +34,11 @@ fn run(args: &[OsString]) -> Result<(), String> {
     let out_dir = out.map_or_else(|| root.join("graphify-out"), PathBuf::from);
 
     let discovery = discover::discover(root);
-    for warning in &discovery.warnings {
+    let extracted = extract_graph(root, &discovery.files);
+    for warning in discovery.warnings.iter().chain(&extracted.warnings) {
         eprintln!("warning: {warning}");
     }
-    let path = graph::write(&out_dir, &extract_graph(&discovery.files))
+    let path = graph::write(&out_dir, &extracted.graph)
         .map_err(|error| format!("cannot write graph in {}: {error}", out_dir.display()))?;
     println!("{}", path.display());
     Ok(())

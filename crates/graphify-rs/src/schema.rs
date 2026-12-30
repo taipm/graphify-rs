@@ -1,5 +1,6 @@
 // Ported from graphify/validate.py:4-7 and graphify/export.py:386-640
 
+use std::collections::BTreeSet;
 use std::ops::Not;
 
 use serde::Serialize;
@@ -55,6 +56,13 @@ pub struct Node {
     pub callable_class: bool,
     #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    #[serde(
+        rename = "_rust_declaration_count",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rust_declaration_count: Option<u32>,
+    #[serde(rename = "_rust_impl_key", skip_serializing_if = "Option::is_none")]
+    pub rust_impl_key: Option<String>,
     #[serde(rename = "_rust_ret", skip_serializing_if = "Option::is_none")]
     pub rust_ret: Option<String>,
     #[serde(skip_serializing_if = "Not::not")]
@@ -69,6 +77,10 @@ pub struct Node {
     pub source_location: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub node_type: Option<String>,
+    #[serde(skip)]
+    pub origin_file: Option<String>,
+    #[serde(skip)]
+    pub rust_use_roots: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -82,6 +94,34 @@ pub struct Evidence {
     pub source_location: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RustUsePath {
+    pub root: String,
+    pub segments: Vec<String>,
+    pub absolute: bool,
+    pub written: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RustUseKind {
+    Plain,
+    Group,
+    Binding,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustReexport {
+    pub label: String,
+    pub root: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustUse {
+    pub kind: RustUseKind,
+    pub local_name: Option<String>,
+    pub reexport: Option<RustReexport>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct Edge {
     pub source: String,
@@ -89,6 +129,11 @@ pub struct Edge {
     pub relation: String,
     #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    #[serde(
+        rename = "_rust_use_module_path",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rust_use_path: Option<RustUsePath>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub also_seen: Vec<Evidence>,
     pub confidence: Confidence,
@@ -103,6 +148,23 @@ pub struct Edge {
     pub type_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
+    #[serde(skip)]
+    pub rust_use: Option<RustUse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RustReceiver {
+    SelfType {
+        name: String,
+        impl_key: Option<String>,
+    },
+    Literal {
+        qualifier: String,
+    },
+    Factory {
+        callee: String,
+        qualifier: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -116,8 +178,15 @@ pub struct RawCall {
     pub receiver: Option<String>,
     pub receiver_type: Option<String>,
     pub context: Option<String>,
+    pub rust_receiver: Option<RustReceiver>,
     pub source_file: String,
     pub source_location: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustModule {
+    pub file: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -125,6 +194,7 @@ pub struct FileExtraction {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub raw_calls: Vec<RawCall>,
+    pub rust_modules: Vec<RustModule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
