@@ -38,30 +38,8 @@ pub(super) fn current(corpus: &FileExtraction) -> Arc<TsResolveIndex> {
     {
         return index.clone();
     }
-    if let Some((nodes, edges, index)) = indexes.get_mut(&generation)
-        && *nodes == corpus.nodes.len()
-        && *edges < corpus.edges.len()
-        && *edges != usize::MAX
-        && Arc::get_mut(index).is_some()
-    {
-        let start = *edges;
-        if let Some(index) = Arc::get_mut(index) {
-            index.extend(corpus, start);
-        }
-        *edges = corpus.edges.len();
-        return index.clone();
-    }
-    if let Some((nodes, edges, index)) = indexes.get_mut(&generation)
-        && *nodes == corpus.nodes.len()
-        && Arc::get_mut(index).is_some()
-    {
-        if let Some(index) = Arc::get_mut(index) {
-            index.rebuild_edges(corpus);
-        }
-        *edges = corpus.edges.len();
-        return index.clone();
-    }
     let index = Arc::new(TsResolveIndex::build(corpus));
+    crate::resolve::ts_ops::note_index_rebuild();
     indexes.insert(
         generation,
         (corpus.nodes.len(), corpus.edges.len(), index.clone()),
@@ -189,75 +167,6 @@ impl TsResolveIndex {
             call_imports,
             out_edges,
             in_edges,
-        }
-    }
-
-    fn rebuild_edges(&mut self, corpus: &FileExtraction) {
-        self.methods.clear();
-        self.imports.clear();
-        self.import_targets.clear();
-        self.reexports.clear();
-        self.call_imports.clear();
-        self.out_edges.clear();
-        self.in_edges.clear();
-        self.extend(corpus, 0);
-    }
-
-    fn extend(&mut self, corpus: &FileExtraction, start: usize) {
-        crate::resolve::ts_ops::bump((corpus.edges.len() - start) as u64);
-        for (offset, edge) in corpus.edges[start..].iter().enumerate() {
-            self.record_edge(start + offset, edge);
-        }
-    }
-
-    fn record_edge(&mut self, slot: usize, edge: &crate::schema::Edge) {
-        self.out_edges
-            .entry(edge.source.clone())
-            .or_default()
-            .push(slot);
-        self.in_edges
-            .entry(edge.target.clone())
-            .or_default()
-            .push(slot);
-        match edge.relation.as_ref() {
-            "method" => {
-                if let Some(method) = self.nodes.get(edge.target.as_ref()) {
-                    let name = method
-                        .label
-                        .trim_start_matches('.')
-                        .trim_end_matches("()")
-                        .to_owned();
-                    self.methods
-                        .insert((edge.source.to_string(), name), edge.target.to_string());
-                }
-            }
-            "imports" => {
-                self.imports
-                    .entry(edge.source_file.clone())
-                    .or_default()
-                    .push(edge.target.clone());
-                self.import_targets
-                    .entry(edge.source_file.clone())
-                    .or_default()
-                    .push(edge.target.clone());
-            }
-            "imports_from" => {
-                self.imports
-                    .entry(edge.source_file.clone())
-                    .or_default()
-                    .push(edge.target.clone());
-                self.call_imports
-                    .insert((edge.source.clone(), edge.target.clone()));
-            }
-            "re_exports" => {
-                self.reexports
-                    .entry(edge.source_file.clone())
-                    .or_default()
-                    .push(edge.target.clone());
-                self.call_imports
-                    .insert((edge.source.clone(), edge.target.clone()));
-            }
-            _ => {}
         }
     }
 
