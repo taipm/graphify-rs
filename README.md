@@ -5,12 +5,13 @@ Rust code-extraction core for Graphify. It emits a Graphify-compatible `graphify
 ## Usage
 
 ```sh
-cargo run -- extract <dir>
+cargo run -- extract <dir> [--out <output_dir>]
 ```
 
-This writes `<dir>/graphify-out/graph.json` and prints its path. For now the graph is empty; the
-planned scope is in [docs/00-parity-matrix.md](docs/00-parity-matrix.md). Invalid arguments or a
-missing directory print a usage message and exit with a nonzero code.
+This writes `<dir>/graphify-out/graph.json`, or `<output_dir>/graph.json` with `--out`, and prints its
+path. For now the graph holds one node per Rust and Python file; the planned scope is in
+[docs/00-parity-matrix.md](docs/00-parity-matrix.md). Invalid arguments or a missing directory print
+a usage message and exit with a nonzero code.
 
 `just` runs formatting, clippy, tests and `scripts/check-invariants.sh`.
 
