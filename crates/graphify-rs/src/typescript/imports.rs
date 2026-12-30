@@ -56,7 +56,14 @@ pub fn extract(file: &mut Extractor, node: Node) {
     if is_reexport {
         named_reexports(file, node, &target_stem, line, type_only);
     } else {
-        named_imports(file, node, &target_stem, line, type_only);
+        named_imports(
+            file,
+            node,
+            &target_stem,
+            line,
+            type_only,
+            Some(target_path.as_str()),
+        );
     }
 }
 
@@ -66,6 +73,7 @@ fn named_imports(
     target_stem: &str,
     line: usize,
     type_only: bool,
+    resolved: Option<&str>,
 ) {
     for child in children(node) {
         if child.kind() != "import_clause" {
@@ -78,6 +86,21 @@ fn named_imports(
                 file.free
                     .entry(local.to_owned())
                     .or_insert_with(|| make_id(&[target_stem, &exported]));
+                continue;
+            }
+            if sub.kind() == "namespace_import"
+                && let Some(target_path) = resolved
+            {
+                let mut names = sub.walk();
+                for name in sub.named_children(&mut names) {
+                    if name.kind() == "identifier" {
+                        crate::resolve::ts_members::remember_namespace(
+                            file.path,
+                            text(name, file.source),
+                            target_path,
+                        );
+                    }
+                }
                 continue;
             }
             if sub.kind() != "named_imports" {

@@ -43,11 +43,17 @@ pub(super) fn emit_local_reexports(root: &Path, corpus: &mut FileExtraction) {
     let mut extra = Vec::new();
     for (path, file_sites) in files.iter().zip(sites.iter()) {
         let file_id = make_id(&[&file_stem(path)]);
+        let mut defaults = None;
         for (line, names) in file_sites {
             for name in names {
-                if let Some(target) =
-                    imported_module(&nodes, &file_nodes, &imports_by_file, path, name)
-                {
+                let target = imported_module(&imports_by_file, &nodes, &file_nodes, path, name)
+                    .or_else(|| {
+                        defaults
+                            .get_or_insert_with(|| default_imports(root, path, &nodes, &file_nodes))
+                            .get(name)
+                            .cloned()
+                    });
+                if let Some(target) = target {
                     extra.push(Edge {
                         source: file_id.clone().into(),
                         target: target.into(),
@@ -127,9 +133,9 @@ fn exported_locals(node: tree_sitter::Node, source: &str) -> Vec<String> {
 }
 
 fn imported_module(
+    imports_by_file: &std::collections::HashMap<&str, Vec<&crate::schema::Edge>>,
     nodes: &std::collections::HashMap<&str, &crate::schema::Node>,
     file_nodes: &std::collections::HashMap<&str, &str>,
-    imports_by_file: &std::collections::HashMap<&str, Vec<&crate::schema::Edge>>,
     path: &str,
     name: &str,
 ) -> Option<String> {
@@ -142,4 +148,68 @@ fn imported_module(
     file_nodes
         .get(source_file.as_ref())
         .map(|id| (*id).to_owned())
+}
+
+fn default_imports(
+    root: &Path,
+    path: &str,
+    nodes: &std::collections::HashMap<&str, &crate::schema::Node>,
+    file_nodes: &std::collections::HashMap<&str, &str>,
+) -> std::collections::HashMap<String, String> {
+    let mut found = std::collections::HashMap::new();
+    let Some(source) = crate::resolve::ts_parse::read_source(root, path) else {
+        return found;
+    };
+    let Some(tree) = parse(path, &source) else {
+        return found;
+    };
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "import_statement"
+            && let Some(name) = default_local(node, &source)
+            && let Some(raw) = module_of(node, &source)
+            && let Some(module) = crate::typescript::paths::resolve_specifier(root, path, &raw)
+            && let Some(id) = module_node(&module, nodes, file_nodes)
+        {
+            found.insert(name, id);
+        }
+        for child in crate::syntax::children(node) {
+            stack.push(child);
+        }
+    }
+    found
+}
+
+fn module_node(
+    module: &str,
+    nodes: &std::collections::HashMap<&str, &crate::schema::Node>,
+    file_nodes: &std::collections::HashMap<&str, &str>,
+) -> Option<String> {
+    if let Some(id) = file_nodes.get(module) {
+        return Some((*id).to_owned());
+    }
+    let stem = file_stem(module);
+    if nodes.contains_key(stem.as_str()) {
+        return Some(stem);
+    }
+    if module.ends_with(".json") {
+        return Some(make_id(&[&stem]));
+    }
+    None
+}
+
+fn default_local(node: tree_sitter::Node, source: &str) -> Option<String> {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() != "import_clause" {
+            continue;
+        }
+        let mut inner = child.walk();
+        for item in child.named_children(&mut inner) {
+            if item.kind() == "identifier" {
+                return Some(crate::syntax::text(item, source).to_owned());
+            }
+        }
+    }
+    None
 }

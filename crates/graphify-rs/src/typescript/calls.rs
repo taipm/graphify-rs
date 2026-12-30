@@ -200,7 +200,8 @@ fn call(
     match function.kind() {
         "identifier" | "type_identifier" => {
             let written = text(function, file.source);
-            if shadowed(function, written, file.source) {
+            if call_shadowed(function, written, file.source) {
+                scan_arguments(file, node, caller, refs, raw_calls);
                 return;
             }
             let callee = file
@@ -209,6 +210,7 @@ fn call(
                 .map(String::as_str)
                 .unwrap_or(written);
             if callee == "require" || LANGUAGE_GLOBALS.contains(&callee) {
+                scan_arguments(file, node, caller, refs, raw_calls);
                 return;
             }
             let local = file
@@ -260,6 +262,7 @@ fn call(
                         line,
                         Confidence::Extracted,
                     ));
+                    scan_arguments(file, node, caller, refs, raw_calls);
                     return;
                 }
                 raw_calls.push(mark_method(
@@ -274,6 +277,7 @@ fn call(
                     ),
                     refs,
                 ));
+                scan_arguments(file, node, caller, refs, raw_calls);
                 return;
             }
             if object.is_some_and(|object| object.kind() == "super") {
@@ -289,6 +293,7 @@ fn call(
                     ),
                     refs,
                 ));
+                scan_arguments(file, node, caller, refs, raw_calls);
                 return;
             }
             let receiver = object.and_then(|object| member_receiver(object, file.source));
@@ -308,6 +313,16 @@ fn call(
         }
         _ => {}
     }
+    scan_arguments(file, node, caller, refs, raw_calls);
+}
+
+fn scan_arguments(
+    file: &Extractor,
+    node: Node,
+    caller: &str,
+    refs: bool,
+    raw_calls: &mut Vec<RawCall>,
+) {
     if refs && let Some(args) = node.child_by_field_name("arguments") {
         for arg in named_children(args) {
             if arg.kind() != "identifier" {
@@ -316,7 +331,6 @@ fn call(
             indirect(file, arg, caller, "argument", raw_calls);
         }
     }
-    let _ = named_children;
 }
 
 fn collection(file: &Extractor, node: Node, caller: &str, raw_calls: &mut Vec<RawCall>) {
@@ -360,41 +374,6 @@ fn indirect(
     });
 }
 
-fn shadowed(node: Node, name: &str, source: &str) -> bool {
-    let mut current = node.parent();
-    while let Some(scope) = current {
-        if matches!(
-            scope.kind(),
-            "function_declaration"
-                | "generator_function_declaration"
-                | "method_definition"
-                | "arrow_function"
-                | "function_expression"
-                | "function"
-                | "generator_function"
-        ) && crate::typescript::bindings::binds(scope, name, source)
-        {
-            return true;
-        }
-        if scope.kind() == "for_in_statement"
-            && scope
-                .child_by_field_name("left")
-                .is_some_and(|left| crate::typescript::bindings::pattern_binds(left, name, source))
-        {
-            return true;
-        }
-        if scope.kind() == "catch_clause"
-            && scope.child_by_field_name("parameter").is_some_and(|param| {
-                crate::typescript::bindings::pattern_binds(param, name, source)
-            })
-        {
-            return true;
-        }
-        current = scope.parent();
-    }
-    false
-}
-
 fn jsx(
     file: &Extractor,
     node: Node,
@@ -432,3 +411,4 @@ fn jsx(
 use crate::typescript::call_help::{
     call_edge, constructed_type, constructor_of, member_receiver, owner_class, raw,
 };
+use crate::typescript::shadow::{call_shadowed, shadowed};

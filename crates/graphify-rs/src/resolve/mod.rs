@@ -31,7 +31,7 @@ mod ts_exports;
 mod ts_imports;
 mod ts_index;
 mod ts_lookup;
-mod ts_members;
+pub(crate) mod ts_members;
 pub(crate) mod ts_ops;
 pub(crate) mod ts_parse;
 mod ts_reexport;
