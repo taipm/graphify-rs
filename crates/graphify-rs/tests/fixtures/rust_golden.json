@@ -114,6 +114,9 @@
 {"file_type": "code", "id": "loose_src_lib_total", "label": "total()", "source_file": "loose/src/lib.rs", "source_location": "L6"},
 {"file_type": "code", "id": "loose_src_other", "label": "other.rs", "source_file": "loose/src/other.rs", "source_location": "L1"},
 {"file_type": "code", "id": "loose_src_other_sum", "label": "sum()", "source_file": "loose/src/other.rs", "source_location": "L4"},
+{"file_type": "code", "id": "pkg_app", "label": "app", "source_file": "app/Cargo.toml", "source_location": "L1"},
+{"file_type": "code", "id": "pkg_core_types", "label": "core-types", "source_file": "core-types/Cargo.toml", "source_location": "L1"},
+{"file_type": "code", "id": "pkg_facade", "label": "facade", "source_file": "facade/Cargo.toml", "source_location": "L1"},
 {"file_type": "code", "id": "store", "label": "Store", "source_file": "", "source_location": ""},
 {"file_type": "code", "id": "thing", "label": "Thing", "source_file": "", "source_location": ""}
 ],

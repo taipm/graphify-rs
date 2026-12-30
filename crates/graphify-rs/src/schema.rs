@@ -86,10 +86,20 @@ pub struct Node {
     pub source_location: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub node_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ecosystem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     #[serde(skip)]
     pub origin_file: Option<String>,
     #[serde(skip)]
     pub rust_use_roots: BTreeSet<String>,
+}
+
+impl Node {
+    pub fn is_package(&self) -> bool {
+        self.node_type.as_deref() == Some("package")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

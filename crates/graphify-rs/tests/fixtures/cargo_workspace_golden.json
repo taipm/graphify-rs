@@ -1,0 +1,85 @@
+{
+  "nodes": [
+    {
+      "id": "app_src_lib",
+      "label": "app/src/lib.rs",
+      "file_type": "code",
+      "source_file": "app/src/lib.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "app_src_lib_run",
+      "label": "run()",
+      "file_type": "code",
+      "source_file": "app/src/lib.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "core_types_src_lib",
+      "label": "core-types/src/lib.rs",
+      "file_type": "code",
+      "source_file": "core-types/src/lib.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "core_types_src_lib_user",
+      "label": "User",
+      "file_type": "code",
+      "source_file": "core-types/src/lib.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "pkg_app",
+      "label": "app",
+      "file_type": "code",
+      "source_file": "app/Cargo.toml",
+      "source_location": "L1",
+      "type": "package",
+      "ecosystem": "cargo",
+      "version": "0.2.0"
+    },
+    {
+      "id": "pkg_core_types",
+      "label": "core-types",
+      "file_type": "code",
+      "source_file": "core-types/Cargo.toml",
+      "source_location": "L1",
+      "type": "package",
+      "ecosystem": "cargo",
+      "version": "0.1.0"
+    }
+  ],
+  "links": [
+    {
+      "source": "app_src_lib",
+      "target": "app_src_lib_run",
+      "relation": "contains",
+      "confidence": "EXTRACTED",
+      "source_file": "app/src/lib.rs",
+      "source_location": "L1",
+      "weight": 1.0,
+      "confidence_score": 1.0
+    },
+    {
+      "source": "core_types_src_lib",
+      "target": "core_types_src_lib_user",
+      "relation": "contains",
+      "confidence": "EXTRACTED",
+      "source_file": "core-types/src/lib.rs",
+      "source_location": "L1",
+      "weight": 1.0,
+      "confidence_score": 1.0
+    },
+    {
+      "source": "pkg_app",
+      "target": "pkg_core_types",
+      "relation": "depends_on",
+      "context": "dependency",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "app/Cargo.toml",
+      "source_location": "L1",
+      "weight": 1.0
+    }
+  ]
+}

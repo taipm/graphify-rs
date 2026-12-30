@@ -1,4 +1,4 @@
-// Ported from graphify/detect.py:2224-2644
+// Ported from graphify/detect.py:2224-2644 and graphify/detect.py:553-560
 
 use std::path::Path;
 
@@ -14,6 +14,7 @@ pub enum Language {
     Swift,
     TypeScript,
     Config,
+    Cargo,
 }
 
 impl Language {
@@ -25,6 +26,9 @@ impl Language {
             || (name.starts_with("tsconfig.") && name.ends_with(".json"))
         {
             return Some(Self::Config);
+        }
+        if name.eq_ignore_ascii_case("cargo.toml") {
+            return Some(Self::Cargo);
         }
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         match extension.as_str() {

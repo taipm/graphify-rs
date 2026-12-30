@@ -1,0 +1,11 @@
+[package]
+name = "app"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+core-types = { path = "../core-types" }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
