@@ -1,5 +1,7 @@
 // Ported from graphify/extractors/engine.py:8440-8470 and graphify/extractors/engine.py:9048-9065
 
+use std::collections::HashMap;
+
 use tree_sitter::Node;
 
 use crate::ids::{make_id, normalize_id};
@@ -20,8 +22,84 @@ impl<'t> Extractor<'t> {
     }
 
     fn nested_named(&mut self, body: Node<'t>, owner: &str, named: bool) {
+        if named {
+            self.returned_methods(body, owner);
+        }
         for child in children(body) {
             self.nested_walk(child, owner, named);
+        }
+    }
+
+    fn returned_methods(&mut self, body: Node<'t>, owner: &str) {
+        let Some(object) = returned_object(body) else {
+            return;
+        };
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut members = Vec::new();
+        for member in crate::syntax::named_children(object) {
+            let parsed = if member.kind() == "method_definition" {
+                if children(member)
+                    .into_iter()
+                    .any(|child| matches!(child.kind(), "get" | "set"))
+                {
+                    None
+                } else {
+                    member
+                        .child_by_field_name("name")
+                        .filter(|name| name.kind() == "property_identifier")
+                        .map(|name| (text(name, self.source).to_owned(), member))
+                }
+            } else if member.kind() == "pair" {
+                let function = member.child_by_field_name("value");
+                function
+                    .filter(|value| FUNCTION_VALUES.contains(&value.kind()))
+                    .and_then(|_| member.child_by_field_name("key"))
+                    .filter(|key| key.kind() == "property_identifier")
+                    .map(|key| {
+                        (
+                            text(key, self.source).to_owned(),
+                            function.unwrap_or(member),
+                        )
+                    })
+            } else {
+                None
+            };
+            if let Some((name, function)) = parsed {
+                *counts.entry(name.clone()).or_default() += 1;
+                members.push((name, function));
+            }
+        }
+        for (name, function) in members {
+            if counts.get(&name) != Some(&1) || normalize_id(&name).is_empty() {
+                continue;
+            }
+            self.returned_method(function, owner, &name);
+        }
+    }
+
+    fn returned_method(&mut self, function: Node<'t>, owner: &str, name: &str) {
+        let line = line(function);
+        let base = make_id(&[owner, name]);
+        let id = make_id(&[
+            &base,
+            &crate::ids::decl_salt(&format!("typescript_returned:{name}")),
+        ]);
+        self.add_node(&id, &format!(".{name}()"), line, true, false);
+        if let Some(slot) = self.node_mut(&id) {
+            let mut metadata = serde_json::Map::new();
+            metadata.insert(
+                "kind".to_owned(),
+                serde_json::Value::String("ts_scoped_callable".to_owned()),
+            );
+            slot.metadata = Some(metadata);
+        }
+        self.add_edge(owner, &id, "method", line, None);
+        self.methods
+            .entry((owner.to_owned(), name.to_owned()))
+            .or_insert(id.clone());
+        if let Some(body) = function.child_by_field_name("body") {
+            self.nested_named(body, &id, true);
+            self.bodies.push((id, body));
         }
     }
 
@@ -32,8 +110,6 @@ impl<'t> Extractor<'t> {
             }
             return;
         }
-        // Direct `const` callables only. A `let`/`var`, or a const nested in a
-        // block or anonymous callback, stays with the enclosing caller.
         if named
             && node.kind() == "lexical_declaration"
             && node.child(0).is_some_and(|child| child.kind() == "const")
@@ -62,8 +138,6 @@ impl<'t> Extractor<'t> {
         }
         if FUNCTION_VALUES.contains(&node.kind()) {
             if let Some(body) = node.child_by_field_name("body") {
-                // Anonymous callbacks keep the enclosing caller. Their local
-                // consts stay anonymous; nested function declarations do not.
                 self.nested_named(body, owner, false);
             }
             return;
@@ -116,6 +190,38 @@ impl<'t> Extractor<'t> {
             self.bodies.push((id, body));
         }
     }
+}
+
+fn returned_object(body: Node) -> Option<Node> {
+    let mut returned = Vec::new();
+    if body.kind() == "statement_block" {
+        for statement in crate::syntax::named_children(body) {
+            if statement.kind() == "return_statement" {
+                returned.extend(
+                    crate::syntax::named_children(statement)
+                        .into_iter()
+                        .filter(|child| !child.is_extra()),
+                );
+            }
+        }
+    } else {
+        returned.push(body);
+    }
+    let [object] = returned.as_slice() else {
+        return None;
+    };
+    let mut object = *object;
+    while object.kind() == "parenthesized_expression" {
+        let inner: Vec<Node> = crate::syntax::named_children(object)
+            .into_iter()
+            .filter(|child| !child.is_extra())
+            .collect();
+        let [only] = inner.as_slice() else {
+            return None;
+        };
+        object = *only;
+    }
+    (object.kind() == "object").then_some(object)
 }
 
 fn unwrap_value(mut node: Node) -> Node {

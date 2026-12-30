@@ -150,6 +150,38 @@ fn unwrap_type(mut node: Option<Node>) -> Option<Node> {
     None
 }
 
+pub(super) fn required_direct_methods(body: Node, source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    if body.has_error() {
+        return names;
+    }
+    for member in named_children(body) {
+        if member.kind() != "method_signature" {
+            continue;
+        }
+        if children_have_optional(member) {
+            continue;
+        }
+        let Some(name) = member.child_by_field_name("name") else {
+            continue;
+        };
+        if name.kind() != "property_identifier" {
+            continue;
+        }
+        let name = text(name, source);
+        if !names.iter().any(|seen| seen == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+fn children_have_optional(member: Node) -> bool {
+    crate::syntax::children(member)
+        .into_iter()
+        .any(|child| matches!(child.kind(), "?" | "get" | "set"))
+}
+
 fn literal_key(node: Node, source: &str) -> String {
     let raw = text(node, source);
     raw.trim_matches(|ch| matches!(ch, '\'' | '"' | '`'))

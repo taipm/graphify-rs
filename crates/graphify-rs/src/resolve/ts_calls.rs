@@ -28,10 +28,71 @@ pub fn resolve(corpus: &mut FileExtraction) {
             continue;
         }
         if let Some(edge) = resolve_one(&call, &by_name, &imports, corpus) {
-            extra.push(edge);
+            let site = corpus
+                .edges
+                .iter()
+                .position(|seen| provisional_site(seen, &edge, &call.callee, corpus))
+                .map(|index| (false, index))
+                .or_else(|| {
+                    extra
+                        .iter()
+                        .position(|seen| provisional_site(seen, &edge, &call.callee, corpus))
+                        .map(|index| (true, index))
+                })
+                .or_else(|| {
+                    corpus
+                        .edges
+                        .iter()
+                        .position(|seen| same_call_target(seen, &edge))
+                        .map(|index| (false, index))
+                })
+                .or_else(|| {
+                    extra
+                        .iter()
+                        .position(|seen| same_call_target(seen, &edge))
+                        .map(|index| (true, index))
+                });
+            if let Some((from_extra, index)) = site {
+                let previous = if from_extra {
+                    &mut extra[index]
+                } else {
+                    &mut corpus.edges[index]
+                };
+                previous.target.clone_from(&edge.target);
+                crate::build::fold_evidence(
+                    previous,
+                    std::iter::once(crate::schema::Evidence {
+                        confidence: edge.confidence,
+                        confidence_score: edge.confidence_score,
+                        source_file: edge.source_file.clone(),
+                        source_location: edge.source_location.clone(),
+                    }),
+                );
+            } else {
+                extra.push(edge);
+            }
         }
     }
     corpus.edges.extend(extra);
+}
+
+fn provisional_site(seen: &Edge, edge: &Edge, callee: &str, corpus: &FileExtraction) -> bool {
+    if seen.relation != "calls"
+        || seen.source != edge.source
+        || seen.source_location != edge.source_location
+        || seen.target == edge.target
+    {
+        return false;
+    }
+    seen.target == crate::ids::make_id(&[callee])
+        || corpus
+            .nodes
+            .iter()
+            .any(|node| node.id == seen.target && node.label == file_name(&node.source_file))
+}
+
+fn same_call_target(seen: &Edge, edge: &Edge) -> bool {
+    seen.relation == "calls" && seen.source == edge.source && seen.target == edge.target
 }
 
 fn resolve_one(

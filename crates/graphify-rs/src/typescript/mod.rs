@@ -1,6 +1,7 @@
 // Ported from graphify/extract.py:1633-1679, graphify/extract.py:2592-2632
 // and graphify/extractors/engine.py:11558-11640
 
+mod call_help;
 mod calls;
 mod cjs;
 mod config;
@@ -11,6 +12,7 @@ pub(crate) mod paths;
 mod props;
 mod rationale;
 mod receivers;
+mod require;
 mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -136,10 +138,6 @@ fn module_indirect(
 }
 
 fn grammar(path: &str) -> Grammar {
-    // tree-sitter-javascript accepts JSX; the TypeScript grammar does not.
-    // `.js` component files otherwise recover by lifting nested arrows and
-    // dropping the exported component. The TSX grammar is the JSX-capable
-    // parser already in this crate.
     if path.ends_with(".tsx")
         || path.ends_with(".jsx")
         || path.ends_with(".js")
@@ -208,11 +206,22 @@ impl<'t> Extractor<'t> {
         callable: bool,
         callable_class: bool,
     ) {
+        let metadata = if self.namespace.is_empty() {
+            None
+        } else {
+            let mut metadata = serde_json::Map::new();
+            metadata.insert(
+                "namespace".to_owned(),
+                serde_json::Value::String(self.namespace.join(".")),
+            );
+            Some(metadata)
+        };
         self.insert_node(schema::Node {
             id: id.to_owned(),
             label: label.to_owned(),
             callable,
             callable_class,
+            metadata,
             source_file: self.path.to_owned(),
             source_location: Some(format!("L{line}")),
             ..schema::Node::default()

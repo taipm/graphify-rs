@@ -92,6 +92,12 @@ impl<'t> Extractor<'t> {
             if node.kind() == "enum_declaration" {
                 self.enum_members(body, Some(&id));
             }
+            if node.kind() == "interface_declaration" {
+                let methods = crate::typescript::props::required_direct_methods(body, self.source);
+                if let Some(slot) = self.node_mut(&id) {
+                    slot.ts_required_direct_methods = methods;
+                }
+            }
             for child in children(body) {
                 self.walk(child, Some(&id));
             }
@@ -412,60 +418,7 @@ impl<'t> Extractor<'t> {
     }
 
     fn require_imports(&mut self, node: Node<'t>) {
-        crate::syntax::walk_below(node, |child| {
-            if child.kind() == "call_expression"
-                && let Some(function) = child.child_by_field_name("function")
-                && text(function, self.source) == "require"
-                && let Some(args) = child.child_by_field_name("arguments")
-                && let Some(first) = named_children(args).into_iter().next()
-                && first.kind() == "string"
-            {
-                let raw = text(first, self.source)
-                    .trim_matches(|c| c == '\'' || c == '"' || c == '`')
-                    .to_owned();
-                let line = line(child);
-                let resolved =
-                    crate::typescript::paths::resolve_specifier(self.root, self.path, &raw);
-                let target = resolved
-                    .as_deref()
-                    .map(|path| make_id(&[&crate::ids::file_stem(path)]))
-                    .unwrap_or_else(|| crate::typescript::paths::external_id(&raw));
-                self.edges.push(crate::schema::Edge {
-                    source: self.file_id.clone(),
-                    target: target.clone(),
-                    relation: "imports_from".to_owned(),
-                    context: Some("import".to_owned()),
-                    source_file: self.path.to_owned(),
-                    source_location: Some(format!("L{line}")),
-                    weight: Some(1.0),
-                    ..crate::schema::Edge::default()
-                });
-                if let Some(path) = resolved.as_deref()
-                    && let Some(parent) = child.parent()
-                    && parent.kind() == "variable_declarator"
-                    && let Some(name) = parent.child_by_field_name("name")
-                    && name.kind() == "object_pattern"
-                {
-                    let stem = crate::ids::file_stem(path);
-                    for prop in named_children(name) {
-                        if prop.kind() == "shorthand_property_identifier_pattern" {
-                            let sym = text(prop, self.source);
-                            self.edges.push(crate::schema::Edge {
-                                source: self.file_id.clone(),
-                                target: make_id(&[&stem, sym]),
-                                relation: "imports".to_owned(),
-                                context: Some("import".to_owned()),
-                                source_file: self.path.to_owned(),
-                                source_location: Some(format!("L{line}")),
-                                weight: Some(1.0),
-                                ..crate::schema::Edge::default()
-                            });
-                        }
-                    }
-                }
-            }
-            true
-        });
+        crate::typescript::require::imports(self, node);
     }
 }
 

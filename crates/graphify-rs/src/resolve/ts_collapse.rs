@@ -33,12 +33,30 @@ pub fn collapse(corpus: &mut FileExtraction) {
             kept.push(edge);
             continue;
         }
+        let same = edge.source == kept[slot].source
+            && edge.target == kept[slot].target
+            && edge.relation == kept[slot].relation;
         if wins(&edge, &kept[slot]) {
             let context = edge.context.clone().or_else(|| kept[slot].context.clone());
+            let previous = kept[slot].clone();
             kept[slot] = edge;
             kept[slot].context = context;
-        } else if kept[slot].context.is_none() {
-            kept[slot].context = edge.context.clone();
+            if same {
+                crate::build::fold_evidence(
+                    &mut kept[slot],
+                    std::iter::once(evidence(&previous)).chain(previous.also_seen),
+                );
+            }
+        } else {
+            if kept[slot].context.is_none() {
+                kept[slot].context = edge.context.clone();
+            }
+            if same {
+                crate::build::fold_evidence(
+                    &mut kept[slot],
+                    std::iter::once(evidence(&edge)).chain(edge.also_seen),
+                );
+            }
         }
     }
     corpus.edges = kept;
@@ -60,6 +78,15 @@ pub fn collapse(corpus: &mut FileExtraction) {
             && functions.contains(edge.source.as_str())
             && spoken.contains(&pair(edge)))
     });
+}
+
+fn evidence(edge: &Edge) -> crate::schema::Evidence {
+    crate::schema::Evidence {
+        confidence: edge.confidence,
+        confidence_score: edge.confidence_score,
+        source_file: edge.source_file.clone(),
+        source_location: edge.source_location.clone(),
+    }
 }
 
 fn ts_edge(edge: &Edge) -> bool {

@@ -57,6 +57,12 @@ pub struct Node {
     pub callable: bool,
     #[serde(rename = "_callable_class", default, skip_serializing_if = "Not::not")]
     pub callable_class: bool,
+    #[serde(
+        rename = "_ts_required_direct_methods",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    pub ts_required_direct_methods: Vec<String>,
     #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
     #[serde(

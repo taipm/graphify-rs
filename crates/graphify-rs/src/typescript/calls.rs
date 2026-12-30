@@ -179,16 +179,32 @@ fn call(
             if callee == "require" || LANGUAGE_GLOBALS.contains(&callee) {
                 return;
             }
-            if let Some(target) = file.free.get(callee).or_else(|| file.classes.get(callee)) {
-                let target = constructor_of(file, target).unwrap_or(target);
-                edges.push(call_edge(
-                    caller,
-                    target,
-                    file.path,
-                    line,
-                    Confidence::Extracted,
-                ));
+            let local = file
+                .free
+                .get(written)
+                .or_else(|| file.free.get(callee))
+                .or_else(|| file.classes.get(callee))
+                .cloned();
+            let imported = if let Some(ref target) = local {
+                let local_target = target.starts_with(&crate::ids::make_id(&[&file.stem]));
+                if local_target || node.kind() == "call_expression" {
+                    let target = constructor_of(file, target).unwrap_or(target).to_owned();
+                    edges.push(call_edge(
+                        caller,
+                        &target,
+                        file.path,
+                        line,
+                        Confidence::Extracted,
+                    ));
+                }
+                !local_target
             } else {
+                true
+            };
+            if local.is_none()
+                || (imported && node.kind() == "call_expression")
+                || (imported && node.kind() == "new_expression")
+            {
                 raw_calls.push(raw(caller, callee, file.path, line, false, None, None));
             }
         }
@@ -234,10 +250,16 @@ fn call(
                 ));
                 return;
             }
-            let receiver = object
-                .filter(|object| object.kind() == "identifier")
-                .map(|object| text(object, file.source));
-            raw_calls.push(raw(caller, callee, file.path, line, true, receiver, None));
+            let receiver = object.and_then(|object| member_receiver(object, file.source));
+            raw_calls.push(raw(
+                caller,
+                callee,
+                file.path,
+                line,
+                true,
+                receiver.as_deref(),
+                None,
+            ));
         }
         _ => {}
     }
@@ -407,7 +429,8 @@ fn jsx(
         return;
     }
     let callee = text(name_node, file.source);
-    if !callee.chars().next().is_some_and(char::is_uppercase) {
+    if !callee.chars().next().is_some_and(char::is_uppercase) || LANGUAGE_GLOBALS.contains(&callee)
+    {
         return;
     }
     let line = line(node);
@@ -419,60 +442,11 @@ fn jsx(
             line,
             Confidence::Extracted,
         ));
-    } else {
-        raw_calls.push(raw(caller, callee, file.path, line, false, None, None));
+        if target.starts_with(&crate::ids::make_id(&[&file.stem])) {
+            return;
+        }
     }
+    raw_calls.push(raw(caller, callee, file.path, line, false, None, None));
 }
 
-fn constructor_of<'a>(file: &'a Extractor, class_id: &str) -> Option<&'a str> {
-    file.methods
-        .get(&(class_id.to_owned(), "constructor".to_owned()))
-        .map(String::as_str)
-}
-
-fn owner_class<'a>(file: &'a Extractor, caller: &str) -> Option<&'a str> {
-    file.methods
-        .iter()
-        .find(|(_, id)| id.as_str() == caller)
-        .map(|((owner, _), _)| owner.as_str())
-}
-
-fn call_edge(source: &str, target: &str, path: &str, line: usize, confidence: Confidence) -> Edge {
-    Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: "calls".to_owned(),
-        context: Some("call".to_owned()),
-        confidence,
-        confidence_score: Some(if confidence == Confidence::Inferred {
-            0.85
-        } else {
-            1.0
-        }),
-        source_file: path.to_owned(),
-        source_location: Some(format!("L{line}")),
-        weight: Some(1.0),
-        ..Edge::default()
-    }
-}
-
-fn raw(
-    caller: &str,
-    callee: &str,
-    path: &str,
-    line: usize,
-    member: bool,
-    receiver: Option<&str>,
-    receiver_type: Option<&str>,
-) -> RawCall {
-    RawCall {
-        caller_nid: caller.to_owned(),
-        callee: callee.to_owned(),
-        is_member_call: member,
-        receiver: receiver.map(str::to_owned),
-        receiver_type: receiver_type.map(str::to_owned),
-        source_file: path.to_owned(),
-        source_location: Some(format!("L{line}")),
-        ..RawCall::default()
-    }
-}
+use crate::typescript::call_help::{call_edge, constructor_of, member_receiver, owner_class, raw};

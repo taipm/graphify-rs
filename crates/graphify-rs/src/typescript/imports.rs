@@ -23,7 +23,7 @@ pub fn extract(file: &mut Extractor, node: Node) {
     let resolved = resolve_specifier(file.root, file.path, &raw);
     let target_id = resolved
         .as_deref()
-        .map(|path| make_id(&[&file_stem(path)]))
+        .map(|path| import_target(file, path))
         .unwrap_or_else(|| external_id(&raw));
     if is_reexport {
         file.edges.push(import_edge(
@@ -55,9 +55,6 @@ pub fn extract(file: &mut Extractor, node: Node) {
     let target_stem = file_stem(&target_path);
     if is_reexport {
         named_reexports(file, node, &target_stem, line, type_only);
-        if is_star(node) {
-            // file-level re_exports already emitted
-        }
     } else {
         named_imports(file, node, &target_stem, line, type_only);
     }
@@ -75,6 +72,14 @@ fn named_imports(
             continue;
         }
         for sub in children(child) {
+            if sub.kind() == "identifier" {
+                let local = text(sub, file.source);
+                let exported = default_export_name(file, target_stem);
+                file.free
+                    .entry(local.to_owned())
+                    .or_insert_with(|| make_id(&[target_stem, &exported]));
+                continue;
+            }
             if sub.kind() != "named_imports" {
                 continue;
             }
@@ -86,10 +91,16 @@ fn named_imports(
                     continue;
                 };
                 let sym = text(name, file.source);
-                if let Some(alias) = spec.child_by_field_name("alias") {
-                    file.import_aliases
-                        .insert(text(alias, file.source).to_owned(), sym.to_owned());
+                let local = spec
+                    .child_by_field_name("alias")
+                    .map(|alias| text(alias, file.source))
+                    .unwrap_or(sym);
+                if local != sym {
+                    file.import_aliases.insert(local.to_owned(), sym.to_owned());
                 }
+                file.free
+                    .entry(local.to_owned())
+                    .or_insert_with(|| make_id(&[target_stem, sym]));
                 file.edges.push(import_edge(
                     &file.file_id,
                     &make_id(&[target_stem, sym]),
@@ -143,6 +154,66 @@ fn named_reexports(
     }
 }
 
+fn import_target(file: &mut Extractor, path: &str) -> String {
+    if path.ends_with(".css") {
+        let id = format!("ref:stylesheet:{path}");
+        file.insert_node(crate::schema::Node {
+            id: id.clone(),
+            label: id.clone(),
+            file_type: crate::schema::FileType::Concept,
+            node_type: Some("external".to_owned()),
+            external: true,
+            ..crate::schema::Node::default()
+        });
+        return id;
+    }
+    make_id(&[&file_stem(path)])
+}
+
+fn default_export_name(file: &Extractor, target_stem: &str) -> String {
+    for extension in ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"] {
+        let candidate = format!("{target_stem}.{extension}");
+        let Ok(source) = std::fs::read_to_string(file.root.join(&candidate)) else {
+            continue;
+        };
+        if let Some(name) = exported_default(&candidate, &source) {
+            return name;
+        }
+    }
+    "default".to_owned()
+}
+
+fn exported_default(path: &str, source: &str) -> Option<String> {
+    let mut parser = tree_sitter::Parser::new();
+    let grammar = if path.ends_with(".ts") || path.ends_with(".mts") || path.ends_with(".cts") {
+        crate::grammars::Grammar::TypeScript
+    } else {
+        crate::grammars::Grammar::Tsx
+    };
+    parser.set_language(&grammar.into()).ok()?;
+    let tree = parser.parse(source, None)?;
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for child in root.children(&mut cursor) {
+        if child.kind() != "export_statement" {
+            continue;
+        }
+        let mut inner = child.walk();
+        if !child
+            .children(&mut inner)
+            .any(|node| node.kind() == "default")
+        {
+            continue;
+        }
+        if let Some(declaration) = child.child_by_field_name("declaration")
+            && let Some(name) = declaration.child_by_field_name("name")
+        {
+            return Some(text(name, source).to_owned());
+        }
+    }
+    None
+}
+
 fn import_edge(
     source: &str,
     target: &str,
@@ -169,10 +240,6 @@ fn has_from(node: Node, source: &str) -> bool {
     children(node)
         .into_iter()
         .any(|child| child.kind() == "from" || text(child, source) == "from")
-}
-
-fn is_star(node: Node) -> bool {
-    children(node).into_iter().any(|child| child.kind() == "*")
 }
 
 fn module_string(node: Node, source: &str) -> Option<String> {

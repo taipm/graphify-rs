@@ -4,26 +4,7 @@ use std::{env, fs, process};
 
 use graphify_rs::discover::discover;
 use graphify_rs::{Extracted, extract_graph};
-use serde_json::{Map, Value};
-
-const NODE_FIELDS: [&str; 6] = [
-    "id",
-    "label",
-    "file_type",
-    "source_file",
-    "source_location",
-    "_callable",
-];
-const EDGE_FIELDS: [&str; 8] = [
-    "source",
-    "target",
-    "relation",
-    "context",
-    "confidence",
-    "source_file",
-    "source_location",
-    "weight",
-];
+use serde_json::Value;
 
 struct Corpus(PathBuf);
 
@@ -69,24 +50,21 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-fn rows(items: &Value, fields: &[&str]) -> BTreeSet<String> {
+fn rows(items: &Value) -> BTreeSet<String> {
     items
         .as_array()
         .unwrap()
         .iter()
-        .filter(|item| item.get("external").is_none())
         .map(|item| {
-            let kept: Map<String, Value> = fields
-                .iter()
-                .filter_map(|field| Some(((*field).to_owned(), item.get(*field)?.clone())))
-                .collect();
-            Value::from(kept).to_string()
+            let mut row = item.clone();
+            row.as_object_mut().unwrap().remove("community");
+            row.to_string()
         })
         .collect()
 }
 
-fn assert_same_rows(ours: &Value, python: &Value, fields: &[&str]) {
-    let (ours, python) = (rows(ours, fields), rows(python, fields));
+fn assert_same_rows(ours: &Value, python: &Value) {
+    let (ours, python) = (rows(ours), rows(python));
     let missing: Vec<&String> = python.difference(&ours).collect();
     let extra: Vec<&String> = ours.difference(&python).collect();
     assert!(
@@ -122,7 +100,7 @@ fn fixture_nodes_match_python_graphify() {
     let extracted = Corpus::fixture().extract();
     assert_eq!(extracted.warnings, Vec::<String>::new());
     let graph = serde_json::to_value(extracted.graph).unwrap();
-    assert_same_rows(&graph["nodes"], &golden()["nodes"], &NODE_FIELDS);
+    assert_same_rows(&graph["nodes"], &golden()["nodes"]);
 }
 
 #[test]
@@ -139,22 +117,14 @@ fn fixture_extracted_edges_match_python_graphify() {
             .collect();
         Value::Array(links)
     };
-    assert_same_rows(
-        &extracted_edges(&graph),
-        &extracted_edges(&golden()),
-        &EDGE_FIELDS,
-    );
+    assert_same_rows(&extracted_edges(&graph), &extracted_edges(&golden()));
 }
 
 #[test]
 fn inferred_edges_match_python_graphify() {
     let extracted = Corpus::named("typescript_inferred", "graphify-rs-ts-inferred").extract();
     let graph = serde_json::to_value(extracted.graph).unwrap();
-    assert_same_rows(
-        &inferred_rows(&graph),
-        &inferred_rows(&inferred_golden()),
-        &EDGE_FIELDS,
-    );
+    assert_same_rows(&inferred_rows(&graph), &inferred_rows(&inferred_golden()));
 }
 
 #[test]
