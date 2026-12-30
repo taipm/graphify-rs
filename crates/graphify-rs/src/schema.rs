@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 use std::ops::Not;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const GRAPHIFY_VERSION: &str = "0.9.137";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum FileType {
     #[default]
@@ -21,7 +21,7 @@ pub enum FileType {
     Concept,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Confidence {
     Ambiguous,
@@ -40,13 +40,13 @@ impl Confidence {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
     Ast,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Node {
     pub id: String,
     pub label: String,
@@ -83,7 +83,7 @@ pub struct Node {
     pub rust_use_roots: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
     pub confidence: Confidence,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,7 +94,7 @@ pub struct Evidence {
     pub source_location: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustUsePath {
     pub root: String,
     pub segments: Vec<String>,
@@ -102,27 +102,27 @@ pub struct RustUsePath {
     pub written: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RustUseKind {
     Plain,
     Group,
     Binding,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustReexport {
     pub label: String,
     pub root: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustUse {
     pub kind: RustUseKind,
     pub local_name: Option<String>,
     pub reexport: Option<RustReexport>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Edge {
     pub source: String,
     pub target: String,
@@ -148,6 +148,8 @@ pub struct Edge {
     pub type_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Map<String, Value>>,
     #[serde(skip)]
     pub rust_use: Option<RustUse>,
     #[serde(
@@ -164,7 +166,7 @@ pub struct Edge {
     pub python_body_import: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RustReceiver {
     SelfType {
         name: String,
@@ -179,7 +181,7 @@ pub enum RustReceiver {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct RawCall {
     pub caller_nid: String,
     pub callee: String,
@@ -202,13 +204,13 @@ pub struct RawCall {
     pub source_location: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustModule {
     pub file: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PythonImport {
     pub module: String,
     pub bindings: Vec<(String, String)>,
@@ -216,7 +218,7 @@ pub struct PythonImport {
     pub target_file: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct FileExtraction {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
