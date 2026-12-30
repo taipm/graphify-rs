@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_BUILD_JOBS: "4"
+
+jobs:
+  fmt:
+    runs-on: macos-arm64
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: target directory inside the workspace
+        run: echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+      - name: toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: fmt
+        run: cargo fmt --all -- --check
+
+  clippy:
+    runs-on: macos-arm64
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: target directory inside the workspace
+        run: echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+      - name: toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    runs-on: macos-arm64
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: target directory inside the workspace
+        run: echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+      - name: toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: test
+        run: cargo test --workspace --locked
+
+  invariants:
+    runs-on: macos-arm64
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: invariants
+        run: scripts/check-invariants.sh
