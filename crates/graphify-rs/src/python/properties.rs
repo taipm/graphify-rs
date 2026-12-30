@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use crate::python::Extractor;
-use crate::python::typing::{local_types, self_attribute, self_attribute_types};
+use crate::python::typing::{local_types, self_attribute_types};
 use crate::schema::RawCall;
 use crate::syntax::{children, field_text, line, text};
 
@@ -87,8 +87,6 @@ fn record<'t>(
             receiver = Some(name.to_owned());
             receiver_type = Some(class.to_owned());
         }
-    } else if let Some(field) = self_attribute(object, file.source) {
-        let _ = field;
     }
     if receiver.is_none() {
         return;

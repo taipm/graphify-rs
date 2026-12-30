@@ -267,7 +267,7 @@ fn classes_inheritance_methods_nested_functions_decorators_annotations_and_impor
     );
     assert!(
         graph.links.iter().any(|edge| {
-            matches!(edge.relation.as_str(), "references" | "uses")
+            edge.relation == "uses"
                 && matches!(
                     edge.context.as_deref(),
                     Some("parameter_type" | "return_type")

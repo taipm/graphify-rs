@@ -246,12 +246,23 @@ impl<'e, 't> IndirectWalker<'e, 't> {
                 .iter()
                 .find(|node| node.id == target)
                 .is_some_and(|node| node.callable && !node.callable_class);
+            // Upstream records a resolved direct-call pair while walking the
+            // body, then skips a later by-name reference to that same target.
+            // A member call such as `server.list_tools()` is not that pair, and
+            // a call that appears after the reference has not been seen yet
+            // (engine.py:15638, 17303).
             let already_called = self.calls.iter().any(|edge| {
-                edge.relation == "calls" && edge.source == caller && edge.target == target
-            }) || self
-                .direct
-                .iter()
-                .any(|raw| !raw.indirect && raw.caller_nid == caller && raw.callee == name);
+                edge.relation == "calls"
+                    && edge.source == caller
+                    && edge.target == target
+                    && location_line(edge.source_location.as_deref()) <= line
+            }) || self.direct.iter().any(|raw| {
+                !raw.indirect
+                    && !raw.is_member_call
+                    && raw.caller_nid == caller
+                    && raw.callee == name
+                    && location_line(raw.source_location.as_deref()) <= line
+            });
             if callable && target != caller && !already_called {
                 self.edges.push(Edge {
                     source: caller.to_owned(),
@@ -313,10 +324,14 @@ fn lookup(file: &Extractor, caller: &str, name: &str) -> Option<String> {
         }
         scope = file.scope_parents.get(current).map(String::as_str);
     }
-    file.free
-        .get(name)
-        .cloned()
-        .or_else(|| file.classes.get(name).cloned())
+    file.file_label(name)
+}
+
+fn location_line(location: Option<&str>) -> usize {
+    location
+        .and_then(|location| location.strip_prefix('L'))
+        .and_then(|line| line.parse().ok())
+        .unwrap_or(0)
 }
 
 fn comprehension_binds(node: Node, name: &str, source: &str) -> bool {

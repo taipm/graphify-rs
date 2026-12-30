@@ -58,7 +58,6 @@ impl<'e, 't> CallWalker<'e, 't> {
         }
         if node.kind() == "call" {
             self.call(node, caller);
-            self.indirect_args(node, caller);
         }
         for child in children(node) {
             self.walk(child, caller);
@@ -77,12 +76,21 @@ impl<'e, 't> CallWalker<'e, 't> {
                 if BUILTIN_NAMES.contains(&callee) {
                     return;
                 }
-                if self.locals(caller).contains(written) {
+                // A bare call through a parameter, including one captured from
+                // an enclosing function, has an unknown target. Neither the
+                // same-file label map nor cross-file lookup may name one
+                // (engine.py:16861-16878).
+                if self.scopes.is_parameter(node, written)
+                    || self.scopes.is_lambda_parameter(node, written)
+                {
                     return;
                 }
+                // A nested function whose label is unique in the file still
+                // binds. An assigned local only drops the call when that
+                // lookup finds nothing (engine.py:17116-17323).
                 if let Some(target) = self.lookup(caller, callee) {
                     self.emit(caller, &target, line);
-                } else {
+                } else if !self.locals(caller).contains(written) {
                     let mut raw = RawCall {
                         caller_nid: caller.to_owned(),
                         callee: written.to_owned(),
@@ -171,8 +179,6 @@ impl<'e, 't> CallWalker<'e, 't> {
         }
     }
 
-    fn indirect_args(&mut self, _node: Node<'t>, _caller: &str) {}
-
     fn lookup(&self, caller: &str, name: &str) -> Option<String> {
         let mut scope = Some(caller);
         while let Some(current) = scope {
@@ -186,10 +192,7 @@ impl<'e, 't> CallWalker<'e, 't> {
             }
             scope = self.file.scope_parents.get(current).map(String::as_str);
         }
-        if let Some(id) = self.file.free.get(name) {
-            return Some(id.clone());
-        }
-        self.file.classes.get(name).cloned()
+        self.file.file_label(name)
     }
 
     fn self_method(&self, caller: &str, name: &str) -> Option<String> {

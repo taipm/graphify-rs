@@ -298,6 +298,24 @@ impl<'t> Extractor<'t> {
         }
     }
 
+    /// File-wide bare-name map. Module-level definitions win; otherwise the first
+    /// nested definition with that label, matching `label_to_nid` in the extractor.
+    pub(super) fn file_label(&self, name: &str) -> Option<String> {
+        if let Some(id) = self.free.get(name) {
+            return Some(id.clone());
+        }
+        if let Some(id) = self.classes.get(name) {
+            return Some(id.clone());
+        }
+        self.nodes.iter().find_map(|node| {
+            if !self.scope_parents.contains_key(&node.id) {
+                return None;
+            }
+            let label = node.label.trim_end_matches("()").trim_start_matches('.');
+            (label == name).then(|| node.id.clone())
+        })
+    }
+
     pub(super) fn method_owner(&self, method: &str) -> Option<&str> {
         self.methods
             .iter()

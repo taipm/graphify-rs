@@ -17,14 +17,75 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
         .filter(|node| is_python(&node.source_file))
         .map(|node| node.source_file.clone())
         .collect();
+    let index = Index::build(corpus);
+    let mut parser = Parser::new();
+    if parser.set_language(&Grammar::Python.into()).is_err() {
+        return;
+    }
     let mut extra = Vec::new();
     for path in files {
-        extra.extend(file_uses(root, &path, corpus));
+        extra.extend(file_uses(root, &path, corpus, &index, &mut parser));
     }
     corpus.edges.extend(extra);
 }
 
-fn file_uses(root: &Path, path: &str, corpus: &FileExtraction) -> Vec<Edge> {
+struct Index {
+    by_stem: HashMap<String, HashMap<String, String>>,
+    bare: HashMap<String, String>,
+    suffix: HashMap<String, Vec<String>>,
+}
+
+impl Index {
+    fn build(corpus: &FileExtraction) -> Self {
+        let mut by_stem: HashMap<String, HashMap<String, String>> = HashMap::new();
+        let mut bare: HashMap<String, String> = HashMap::new();
+        for node in &corpus.nodes {
+            if node.source_file.is_empty()
+                || node.label.ends_with(')')
+                || node.label.ends_with(".py")
+                || node.label.starts_with('_')
+                || node.file_type == crate::schema::FileType::Rationale
+            {
+                continue;
+            }
+            let stem = crate::ids::file_stem(&node.source_file);
+            by_stem
+                .entry(stem.clone())
+                .or_default()
+                .insert(node.label.clone(), node.id.clone());
+            let file_stem = node
+                .source_file
+                .rsplit('/')
+                .next()
+                .unwrap_or(&node.source_file)
+                .trim_end_matches(".pyi")
+                .trim_end_matches(".py");
+            bare.entry(file_stem.to_owned()).or_insert(stem);
+        }
+        let mut suffix: HashMap<String, Vec<String>> = HashMap::new();
+        for stem in by_stem.keys() {
+            for (index, _) in stem.match_indices('/') {
+                suffix
+                    .entry(stem[index + 1..].to_owned())
+                    .or_default()
+                    .push(stem.clone());
+            }
+        }
+        Self {
+            by_stem,
+            bare,
+            suffix,
+        }
+    }
+}
+
+fn file_uses(
+    root: &Path,
+    path: &str,
+    corpus: &FileExtraction,
+    index: &Index,
+    parser: &mut Parser,
+) -> Vec<Edge> {
     let Ok(source) = fs::read_to_string(root.join(path)) else {
         return Vec::new();
     };
@@ -35,14 +96,10 @@ fn file_uses(root: &Path, path: &str, corpus: &FileExtraction) -> Vec<Edge> {
         padded = format!("{source}\n");
         padded.as_str()
     };
-    let mut parser = Parser::new();
-    if parser.set_language(&Grammar::Python.into()).is_err() {
-        return Vec::new();
-    }
     let Some(tree) = parser.parse(source, None) else {
         return Vec::new();
     };
-    let targets = import_targets(path, corpus, tree.root_node(), source);
+    let targets = import_targets(path, tree.root_node(), source, index);
     if targets.is_empty() {
         return Vec::new();
     }
@@ -73,48 +130,17 @@ fn file_uses(root: &Path, path: &str, corpus: &FileExtraction) -> Vec<Edge> {
         .collect()
 }
 
-fn import_targets(
-    path: &str,
-    corpus: &FileExtraction,
-    root: Node,
-    source: &str,
-) -> HashMap<String, String> {
-    let mut by_stem: HashMap<String, HashMap<String, String>> = HashMap::new();
-    let mut bare: HashMap<String, String> = HashMap::new();
-    for node in &corpus.nodes {
-        if node.source_file.is_empty()
-            || node.label.ends_with(')')
-            || node.label.ends_with(".py")
-            || node.label.starts_with('_')
-            || node.file_type == crate::schema::FileType::Rationale
-        {
-            continue;
-        }
-        let stem = crate::ids::file_stem(&node.source_file);
-        by_stem
-            .entry(stem.clone())
-            .or_default()
-            .insert(node.label.clone(), node.id.clone());
-        let file_stem = node
-            .source_file
-            .rsplit('/')
-            .next()
-            .unwrap_or(&node.source_file)
-            .trim_end_matches(".pyi")
-            .trim_end_matches(".py");
-        bare.entry(file_stem.to_owned()).or_insert(stem);
-    }
-    let mut suffix: HashMap<String, Vec<String>> = HashMap::new();
-    for stem in by_stem.keys() {
-        for (index, _) in stem.match_indices('/') {
-            suffix
-                .entry(stem[index + 1..].to_owned())
-                .or_default()
-                .push(stem.clone());
-        }
-    }
+fn import_targets(path: &str, root: Node, source: &str, index: &Index) -> HashMap<String, String> {
     let mut targets = HashMap::new();
-    collect_imports(root, source, path, &by_stem, &bare, &suffix, &mut targets);
+    collect_imports(
+        root,
+        source,
+        path,
+        &index.by_stem,
+        &index.bare,
+        &index.suffix,
+        &mut targets,
+    );
     targets
 }
 
