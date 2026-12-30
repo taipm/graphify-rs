@@ -31,6 +31,8 @@ pub fn language(path: &str) -> Option<Language> {
         Some(Language::Python)
     } else if path.ends_with(".blood") {
         Some(Language::Blood)
+    } else if path.ends_with(".swift") {
+        Some(Language::Swift)
     } else {
         None
     }

@@ -99,10 +99,19 @@ fn output_is_identical_across_runs_and_thread_counts() {
             let out = parent.join(format!("out{run}"));
             let output = extract(&root, &out, threads);
             assert!(output.status.success(), "{output:?}");
-            assert_eq!(
-                fs::read_dir(&out).unwrap().count(),
-                1,
-                "temporary file left behind"
+            let names: Vec<_> = fs::read_dir(&out)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            assert!(
+                names.iter().any(|name| name == "graph.json"),
+                "graph.json missing"
+            );
+            assert!(
+                names
+                    .iter()
+                    .all(|name| name == "graph.json" || name == "cache"),
+                "temporary file left behind: {names:?}"
             );
             fs::read(out.join("graph.json")).unwrap()
         })

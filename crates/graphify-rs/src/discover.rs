@@ -11,6 +11,7 @@ pub enum Language {
     Rust,
     Python,
     Blood,
+    Swift,
 }
 
 impl Language {
@@ -20,6 +21,7 @@ impl Language {
             "rs" => Some(Self::Rust),
             "py" | "pyi" => Some(Self::Python),
             "blood" => Some(Self::Blood),
+            "swift" => Some(Self::Swift),
             _ => None,
         }
     }

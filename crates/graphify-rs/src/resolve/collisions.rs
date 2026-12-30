@@ -43,6 +43,9 @@ fn origin(node: &Node) -> &str {
 fn salted_ids(nodes: &[Node]) -> HashMap<SourceKey, String> {
     let mut sources_by_id: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     for node in nodes {
+        if node.node_type.as_deref() == Some("module") {
+            continue;
+        }
         sources_by_id
             .entry(&node.id)
             .or_default()

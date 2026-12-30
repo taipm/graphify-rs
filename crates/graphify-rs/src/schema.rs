@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 use std::ops::Not;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const GRAPHIFY_VERSION: &str = "0.9.137";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum FileType {
     #[default]
@@ -21,7 +21,7 @@ pub enum FileType {
     Concept,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Confidence {
     Ambiguous,
@@ -40,19 +40,19 @@ impl Confidence {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
     Ast,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Node {
     pub id: String,
     pub label: String,
-    #[serde(rename = "_callable", skip_serializing_if = "Not::not")]
+    #[serde(rename = "_callable", default, skip_serializing_if = "Not::not")]
     pub callable: bool,
-    #[serde(rename = "_callable_class", skip_serializing_if = "Not::not")]
+    #[serde(rename = "_callable_class", default, skip_serializing_if = "Not::not")]
     pub callable_class: bool,
     #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
@@ -65,7 +65,7 @@ pub struct Node {
     pub rust_impl_key: Option<String>,
     #[serde(rename = "_rust_ret", skip_serializing_if = "Option::is_none")]
     pub rust_ret: Option<String>,
-    #[serde(skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub external: bool,
     pub file_type: FileType,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,18 +83,18 @@ pub struct Node {
     pub rust_use_roots: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
     pub confidence: Confidence,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence_score: Option<f64>,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source_file: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_location: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustUsePath {
     pub root: String,
     pub segments: Vec<String>,
@@ -102,27 +102,27 @@ pub struct RustUsePath {
     pub written: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RustUseKind {
     Plain,
     Group,
     Binding,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustReexport {
     pub label: String,
     pub root: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustUse {
     pub kind: RustUseKind,
     pub local_name: Option<String>,
     pub reexport: Option<RustReexport>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Edge {
     pub source: String,
     pub target: String,
@@ -134,7 +134,7 @@ pub struct Edge {
         skip_serializing_if = "Option::is_none"
     )]
     pub rust_use_path: Option<RustUsePath>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_seen: Vec<Evidence>,
     pub confidence: Confidence,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,10 +144,12 @@ pub struct Edge {
     pub source_file: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_location: Option<String>,
-    #[serde(skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub type_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Map<String, Value>>,
     #[serde(skip)]
     pub rust_use: Option<RustUse>,
     #[serde(
@@ -164,7 +166,7 @@ pub struct Edge {
     pub python_body_import: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RustReceiver {
     SelfType {
         name: String,
@@ -179,7 +181,7 @@ pub enum RustReceiver {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct RawCall {
     pub caller_nid: String,
     pub callee: String,
@@ -198,17 +200,19 @@ pub struct RawCall {
     pub python_attr_read: bool,
     pub python_local: Option<String>,
     pub python_import_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub via_stub: bool,
     pub source_file: String,
     pub source_location: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustModule {
     pub file: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PythonImport {
     pub module: String,
     pub bindings: Vec<(String, String)>,
@@ -216,15 +220,18 @@ pub struct PythonImport {
     pub target_file: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct FileExtraction {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub raw_calls: Vec<RawCall>,
     pub rust_modules: Vec<RustModule>,
-    /// Local name -> absolute module for a module-level import the scan root cannot resolve.
     pub python_unresolved:
         std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub swift_types: std::collections::HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub swift_factories: std::collections::HashMap<String, (String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
