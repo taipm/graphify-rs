@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::discover::Language;
-use crate::schema::{FileExtraction, GRAPHIFY_VERSION};
+use crate::schema::{CACHE_FACTS_VERSION, FileExtraction, GRAPHIFY_VERSION};
 
 const CACHE_SCHEMA: &str = "v1";
 const GRAMMAR_VERSIONS: &str = "rust-0.24.2-python-0.25.0-swift-0.7.6";
@@ -101,7 +101,9 @@ pub fn cache_dir(out_dir: &Path) -> PathBuf {
 static TEMP_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn namespace() -> String {
-    format!("{CACHE_SCHEMA}-{GRAPHIFY_VERSION}-{EXTRACTOR_REVISION}-{GRAMMAR_VERSIONS}")
+    format!(
+        "{CACHE_SCHEMA}-{GRAPHIFY_VERSION}-{EXTRACTOR_REVISION}-f{CACHE_FACTS_VERSION}-{GRAMMAR_VERSIONS}"
+    )
 }
 
 fn entry_path(out_dir: &Path, digest: &str) -> PathBuf {

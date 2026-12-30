@@ -5,11 +5,9 @@ use tree_sitter::Node;
 use crate::schema::{PythonUseFacts, UseDef, UseImport, UseName};
 use crate::syntax::{children, text};
 
-// children is still used for import bindings
-
-pub fn collect(path: &str, root: Node, source: &str) -> PythonUseFacts {
+pub fn collect(root: Node, source: &str) -> PythonUseFacts {
     let mut facts = PythonUseFacts::default();
-    walk(root, source, false, &mut facts, None);
+    walk(root, source, false, &mut facts);
     let locals: std::collections::HashSet<&str> = facts
         .imports
         .iter()
@@ -18,17 +16,10 @@ pub fn collect(path: &str, root: Node, source: &str) -> PythonUseFacts {
     facts
         .names
         .retain(|name| locals.contains(name.name.as_str()));
-    let _ = path;
     facts
 }
 
-fn walk(
-    node: Node,
-    source: &str,
-    in_import: bool,
-    facts: &mut PythonUseFacts,
-    locals: Option<&std::collections::HashSet<String>>,
-) {
+fn walk(node: Node, source: &str, in_import: bool, facts: &mut PythonUseFacts) {
     let in_import =
         in_import || matches!(node.kind(), "import_statement" | "import_from_statement");
     if matches!(node.kind(), "function_definition" | "class_definition")
@@ -75,19 +66,16 @@ fn walk(
         }
     }
     if node.kind() == "identifier" && !in_import {
-        let name = text(node, source);
-        if locals.is_none_or(|locals| locals.contains(name)) {
-            facts.names.push(UseName {
-                name: name.to_owned(),
-                start: node.start_byte(),
-                line: node.start_position().row + 1,
-            });
-        }
+        facts.names.push(UseName {
+            name: text(node, source).to_owned(),
+            start: node.start_byte(),
+            line: node.start_position().row + 1,
+        });
     }
     let mut cursor = node.walk();
     if cursor.goto_first_child() {
         loop {
-            walk(cursor.node(), source, in_import, facts, locals);
+            walk(cursor.node(), source, in_import, facts);
             if !cursor.goto_next_sibling() {
                 break;
             }

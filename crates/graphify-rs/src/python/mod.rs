@@ -60,7 +60,7 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
         .with(|parser| parser.borrow_mut().parse(source, None))
         .ok_or_else(|| "the parser returned no syntax tree".to_owned())?;
     let tree_root = tree.root_node();
-    let uses = use_facts::collect(path, tree_root, source);
+    let uses = use_facts::collect(tree_root, source);
     let mut extractor = Extractor::new(root, path, source, tree_root);
     extractor.walk(tree_root, None);
     extractor.record_aliases();

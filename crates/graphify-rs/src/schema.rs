@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const GRAPHIFY_VERSION: &str = "0.9.137";
+/// Increment when the facts stored in an extraction cache record change.
+pub const CACHE_FACTS_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]

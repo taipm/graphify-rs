@@ -268,6 +268,12 @@ impl<'c> CallResolver<'c> {
             return;
         }
         let mut edge = call_edge(raw_call, &target.id, confidence);
+        let python_extracted = language(&raw_call.source_file) == Some(Language::Python)
+            && confidence == Confidence::Extracted;
+        // Import resolution records the call before this pass, without a score.
+        // The raw-call pass then folds the same site again. The winner still has
+        // no score, so the scored repeat stays in also_seen (extract.py:6572-6581
+        // and extractors/resolution.py:1671-1694).
         if self.linked.insert(pair) {
             let is_rust = language(&raw_call.source_file) == Some(Language::Rust);
             if is_rust && !target.label.ends_with(')') {
@@ -276,6 +282,19 @@ impl<'c> CallResolver<'c> {
             } else {
                 self.call_edges
                     .insert(pair, self.known_edges + self.resolved.len());
+            }
+            let index = self.known_edges + self.resolved.len();
+            if python_extracted {
+                edge.confidence_score = None;
+                self.repeats.push((
+                    index,
+                    Evidence {
+                        confidence,
+                        confidence_score: Some(score(confidence)),
+                        source_file: raw_call.source_file.clone(),
+                        source_location: raw_call.source_location.clone(),
+                    },
+                ));
             }
             self.resolved.push(edge);
         } else if let Some(&index) = self.call_edges.get(&pair) {
