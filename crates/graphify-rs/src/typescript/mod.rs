@@ -2,6 +2,7 @@
 // and graphify/extractors/engine.py:11558-11640
 
 mod assign;
+mod bindings;
 mod call_help;
 mod calls;
 mod cjs;
@@ -29,11 +30,20 @@ use crate::schema::{self, Edge, FileExtraction, RawCall};
 pub use config::extract_config;
 pub use paths::is_js_ts;
 
+thread_local! {
+    static TS_PARSER: std::cell::RefCell<Parser> = std::cell::RefCell::new({
+        let mut parser = Parser::new();
+        let _ = parser.set_language(&Grammar::TypeScript.into());
+        parser
+    });
+    static TSX_PARSER: std::cell::RefCell<Parser> = std::cell::RefCell::new({
+        let mut parser = Parser::new();
+        let _ = parser.set_language(&Grammar::Tsx.into());
+        parser
+    });
+}
+
 pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, String> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&grammar(path).into())
-        .map_err(|error| error.to_string())?;
     let padded;
     let source = if source.is_empty() || source.ends_with('\n') {
         source
@@ -41,9 +51,23 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
         padded = format!("{source}\n");
         padded.as_str()
     };
-    let tree = parser
-        .parse(source, None)
-        .ok_or_else(|| "the parser returned no syntax tree".to_owned())?;
+    let grammar = grammar(path);
+    let tree = if matches!(grammar, Grammar::Tsx) {
+        TSX_PARSER.with(|parser| {
+            parser
+                .borrow_mut()
+                .parse(source, None)
+                .ok_or_else(|| "the parser returned no syntax tree".to_owned())
+        })?
+    } else {
+        TS_PARSER.with(|parser| {
+            parser
+                .borrow_mut()
+                .parse(source, None)
+                .ok_or_else(|| "the parser returned no syntax tree".to_owned())
+        })?
+    };
+    bindings::clear_binding_memo();
     let mut extractor = Extractor::new(root, path, source);
     extractor.walk(tree.root_node(), None);
     calls::track_module_closures(tree.root_node(), &mut extractor);

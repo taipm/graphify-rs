@@ -24,7 +24,7 @@ Known gaps while the flag is experimental:
 - 308 calls and 213 `indirect_call` edges are still missing on that holdout.
 - A re-export of a JSON default import is not emitted yet.
 - The jsonl corpus has an extra `.on()` edge.
-- Mixed-repo extraction is about 2.5x the `main` wall time.
+- Mixed-repo extraction on Spacedrive is about 1.51x the flag-off wall time.
 
 Turn the flag on by default only after holdout parity is at least 98/98/98 with inferred recall at least 85%, and mixed-repo extraction stays under 5 seconds with margin.
 

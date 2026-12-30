@@ -1,5 +1,5 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
 
 use crate::ids::{file_stem, make_id};
 use crate::resolve::ts_parse::file_name;
@@ -12,12 +12,22 @@ struct Lookup {
     named_reexports: std::collections::HashSet<(String, String)>,
 }
 
-thread_local! {
-    static LOOKUP: RefCell<Option<Lookup>> = const { RefCell::new(None) };
+static LOOKUP: std::sync::LazyLock<Mutex<HashMap<u64, Lookup>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn lookups() -> MutexGuard<'static, HashMap<u64, Lookup>> {
+    match LOOKUP.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn generation() -> u64 {
+    crate::resolve::ts_parse::generation()
 }
 
 pub(super) fn clear_lookup() {
-    LOOKUP.with(|slot| *slot.borrow_mut() = None);
+    lookups().remove(&generation());
 }
 
 impl Lookup {
@@ -68,11 +78,9 @@ pub(super) fn lookup_export_seen(
     name: &str,
     seen: &mut Vec<String>,
 ) -> Option<String> {
-    if LOOKUP.with(|slot| slot.borrow().is_none()) {
-        LOOKUP.with(|slot| {
-            *slot.borrow_mut() = Some(Lookup::new(corpus, symbols));
-        });
-    }
+    lookups()
+        .entry(generation())
+        .or_insert_with(|| Lookup::new(corpus, symbols));
     if seen.iter().any(|item| item == target) || seen.len() > 12 {
         return None;
     }
@@ -82,33 +90,22 @@ pub(super) fn lookup_export_seen(
         return Some(id.clone());
     }
     let want = crate::ids::normalize_id(name);
-    let folded = LOOKUP.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .and_then(|lookup| {
-                lookup
-                    .folded
-                    .get(&(target.to_owned(), want.clone()))
-                    .cloned()
-            })
-            .unwrap_or_default()
-    });
+    let folded = lookups()
+        .get(&generation())
+        .and_then(|lookup| lookup.folded.get(&(target.to_owned(), want)).cloned())
+        .unwrap_or_default();
     if let [id] = folded.as_slice() {
         return Some(id.clone());
     }
     let file_id = make_id(&[&file_stem(target)]);
-    let targets = LOOKUP.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .and_then(|lookup| lookup.reexports.get(&file_id).cloned())
-            .unwrap_or_default()
-    });
+    let targets = lookups()
+        .get(&generation())
+        .and_then(|lookup| lookup.reexports.get(&file_id).cloned())
+        .unwrap_or_default();
     for edge_target in targets {
-        let node = LOOKUP.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .and_then(|lookup| lookup.nodes.get(&edge_target).cloned())
-        });
+        let node = lookups()
+            .get(&generation())
+            .and_then(|lookup| lookup.nodes.get(&edge_target).cloned());
         let Some((label, source_file)) = node else {
             continue;
         };
@@ -116,16 +113,30 @@ pub(super) fn lookup_export_seen(
             return Some(edge_target);
         }
         let star = label == file_name(&source_file)
-            && !LOOKUP.with(|slot| {
-                slot.borrow().as_ref().is_some_and(|lookup| {
-                    lookup
-                        .named_reexports
-                        .contains(&(target.to_owned(), source_file.clone()))
-                })
+            && !lookups().get(&generation()).is_some_and(|lookup| {
+                lookup
+                    .named_reexports
+                    .contains(&(target.to_owned(), source_file.clone()))
             });
         if star && let Some(id) = lookup_export_seen(symbols, corpus, &source_file, name, seen) {
             return Some(id);
         }
     }
     None
+}
+
+pub(super) fn folded_ids(
+    symbols: &HashMap<(String, String), String>,
+    corpus: &FileExtraction,
+    target: &str,
+    name: &str,
+) -> Vec<String> {
+    lookups()
+        .entry(generation())
+        .or_insert_with(|| Lookup::new(corpus, symbols));
+    let want = crate::ids::normalize_id(name);
+    lookups()
+        .get(&generation())
+        .and_then(|lookup| lookup.folded.get(&(target.to_owned(), want)).cloned())
+        .unwrap_or_default()
 }

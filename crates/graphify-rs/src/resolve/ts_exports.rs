@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use rayon::prelude::*;
+
 use crate::resolve::ts_imports::js_files;
 use crate::resolve::ts_parse::{module_of, parse};
 use crate::schema::FileExtraction;
@@ -18,29 +20,20 @@ pub(super) fn export_index(
     let mut stars = Vec::new();
     let mut locals = Vec::new();
     let mut imports: Vec<(String, String, String, String)> = Vec::new();
-    for path in js_files(corpus) {
-        let Some(source) = crate::resolve::ts_parse::read_source(root, &path) else {
-            continue;
-        };
-        let Some(tree) = parse(&path, &source) else {
-            continue;
-        };
-        collect(
-            tree.root_node(),
-            &source,
-            root,
-            &path,
-            &mut pending,
-            &mut stars,
-        );
-        collect_locals(
-            tree.root_node(),
-            &source,
-            root,
-            &path,
-            &mut locals,
-            &mut imports,
-        );
+    let files = js_files(corpus);
+    let generation = crate::resolve::ts_parse::generation();
+    let collected: Vec<_> = files
+        .par_iter()
+        .map(|path| {
+            crate::resolve::ts_parse::enter(generation);
+            collect_file(root, path)
+        })
+        .collect();
+    for (file_pending, file_stars, file_locals, file_imports) in collected {
+        pending.extend(file_pending);
+        stars.extend(file_stars);
+        locals.extend(file_locals);
+        imports.extend(file_imports);
     }
     for _ in 0..12 {
         let mut changed = false;
@@ -93,6 +86,43 @@ pub(super) fn export_index(
         }
     }
     exports
+}
+
+type FileExports = (
+    Vec<(String, String, String, String)>,
+    Vec<(String, String)>,
+    Vec<(String, String, String)>,
+    Vec<(String, String, String, String)>,
+);
+
+fn collect_file(root: &Path, path: &str) -> FileExports {
+    let mut pending = Vec::new();
+    let mut stars = Vec::new();
+    let mut locals = Vec::new();
+    let mut imports = Vec::new();
+    let Some(source) = crate::resolve::ts_parse::read_source(root, path) else {
+        return (pending, stars, locals, imports);
+    };
+    let Some(tree) = parse(path, &source) else {
+        return (pending, stars, locals, imports);
+    };
+    collect(
+        tree.root_node(),
+        &source,
+        root,
+        path,
+        &mut pending,
+        &mut stars,
+    );
+    collect_locals(
+        tree.root_node(),
+        &source,
+        root,
+        path,
+        &mut locals,
+        &mut imports,
+    );
+    (pending, stars, locals, imports)
 }
 
 fn collect_locals(
@@ -215,4 +245,30 @@ fn collect(
     for child in node.children(&mut cursor) {
         collect(child, source, root, path, pending, stars);
     }
+}
+
+type ExportCache = HashMap<u64, HashMap<(String, String), String>>;
+
+static EXPORTS: std::sync::LazyLock<std::sync::Mutex<ExportCache>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+fn export_slot() -> std::sync::MutexGuard<'static, ExportCache> {
+    match EXPORTS.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+pub(super) fn clear_cached_exports() {
+    export_slot().remove(&crate::resolve::ts_parse::generation());
+}
+
+pub(super) fn remember_exports(exports: HashMap<(String, String), String>) {
+    export_slot().insert(crate::resolve::ts_parse::generation(), exports);
+}
+
+pub(super) fn cached_exports() -> Option<HashMap<(String, String), String>> {
+    export_slot()
+        .get(&crate::resolve::ts_parse::generation())
+        .cloned()
 }

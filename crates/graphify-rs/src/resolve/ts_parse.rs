@@ -1,42 +1,82 @@
 // Ported from graphify/extractors/resolution.py:2435-2525 and graphify/extractors/resolution.py:2614-2658
 
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use tree_sitter::Parser;
 
+static GENERATION: AtomicU64 = AtomicU64::new(1);
+
 thread_local! {
-    static TREES: RefCell<HashMap<String, (usize, tree_sitter::Tree)>> = RefCell::new(HashMap::new());
-    static SOURCES: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    static CURRENT: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+pub(crate) fn begin_extract() -> u64 {
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    enter(generation);
+    generation
+}
+
+pub(crate) fn enter(generation: u64) {
+    CURRENT.with(|current| current.set(generation));
+}
+
+pub(crate) fn generation() -> u64 {
+    CURRENT.with(std::cell::Cell::get)
+}
+
+struct ParseCache {
+    trees: HashMap<(u64, String), (usize, tree_sitter::Tree)>,
+    sources: HashMap<(u64, String), String>,
+}
+
+static CACHE: LazyLock<Mutex<ParseCache>> = LazyLock::new(|| {
+    Mutex::new(ParseCache {
+        trees: HashMap::new(),
+        sources: HashMap::new(),
+    })
+});
+
+fn cache() -> MutexGuard<'static, ParseCache> {
+    match CACHE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 pub(crate) fn clear_parse_cache() {
-    TREES.with(|cache| cache.borrow_mut().clear());
-    SOURCES.with(|cache| cache.borrow_mut().clear());
+    begin_extract();
+    let current = generation();
+    let mut cache = cache();
+    cache
+        .trees
+        .retain(|(generation, _), _| *generation == current);
+    cache
+        .sources
+        .retain(|(generation, _), _| *generation == current);
 }
 
 pub(super) fn read_source(root: &std::path::Path, path: &str) -> Option<String> {
-    if let Some(source) = SOURCES.with(|cache| cache.borrow().get(path).cloned()) {
+    let key = (generation(), path.to_owned());
+    if let Some(source) = cache().sources.get(&key).cloned() {
         return Some(source);
     }
     let source = std::fs::read_to_string(root.join(path)).ok()?;
-    SOURCES.with(|cache| {
-        cache.borrow_mut().insert(path.to_owned(), source.clone());
-    });
+    cache().sources.insert(key, source.clone());
     Some(source)
 }
 
 pub(super) fn parse(path: &str, source: &str) -> Option<tree_sitter::Tree> {
-    if let Some(tree) = TREES.with(|cache| {
-        cache
-            .borrow()
-            .get(path)
-            .filter(|(len, _)| *len == source.len())
-            .map(|(_, tree)| tree.clone())
-    }) {
+    let key = (generation(), path.to_owned());
+    if let Some(tree) = cache()
+        .trees
+        .get(&key)
+        .filter(|(len, _)| *len == source.len())
+        .map(|(_, tree)| tree.clone())
+    {
         return Some(tree);
     }
-    let mut parser = Parser::new();
     let grammar = if path.ends_with(".tsx")
         || path.ends_with(".jsx")
         || path.ends_with(".js")
@@ -47,13 +87,10 @@ pub(super) fn parse(path: &str, source: &str) -> Option<tree_sitter::Tree> {
     } else {
         crate::grammars::Grammar::TypeScript
     };
+    let mut parser = Parser::new();
     parser.set_language(&grammar.into()).ok()?;
     let tree = parser.parse(source, None)?;
-    TREES.with(|cache| {
-        cache
-            .borrow_mut()
-            .insert(path.to_owned(), (source.len(), tree.clone()));
-    });
+    cache().trees.insert(key, (source.len(), tree.clone()));
     Some(tree)
 }
 
