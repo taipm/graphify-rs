@@ -269,63 +269,6 @@ fn reexports(corpus: &mut FileExtraction) {
     corpus.edges.extend(extra);
 }
 
-pub fn uses(corpus: &mut FileExtraction) {
-    let imported: HashMap<(&str, &str), &str> = corpus
-        .edges
-        .iter()
-        .filter(|edge| edge.relation == "imports")
-        .map(|edge| {
-            (
-                (edge.source_file.as_str(), edge.target.as_str()),
-                edge.target.as_str(),
-            )
-        })
-        .collect();
-    let _ = imported;
-    let by_file: HashMap<&str, Vec<&Edge>> = {
-        let mut map: HashMap<&str, Vec<&Edge>> = HashMap::new();
-        for edge in corpus
-            .edges
-            .iter()
-            .filter(|edge| edge.relation == "imports")
-        {
-            map.entry(edge.source_file.as_str()).or_default().push(edge);
-        }
-        map
-    };
-    let symbols: HashMap<&str, &Node> = corpus
-        .nodes
-        .iter()
-        .map(|node| (node.id.as_str(), node))
-        .collect();
-    let mut extra = Vec::new();
-    for call in corpus.edges.iter().filter(|edge| edge.relation == "calls") {
-        let Some(imports) = by_file.get(call.source_file.as_str()) else {
-            continue;
-        };
-        for import in imports {
-            if import.target == call.target
-                && symbols
-                    .get(import.target.as_str())
-                    .is_some_and(|node| node.callable_class)
-            {
-                extra.push(Edge {
-                    source: call.source.clone(),
-                    target: import.target.clone(),
-                    relation: "uses".to_owned(),
-                    confidence: crate::schema::Confidence::Inferred,
-                    confidence_score: Some(0.95),
-                    source_file: call.source_file.clone(),
-                    source_location: call.source_location.clone(),
-                    weight: Some(0.8),
-                    ..Edge::default()
-                });
-            }
-        }
-    }
-    corpus.edges.extend(extra);
-}
-
 fn top_level_symbols(nodes: &[Node]) -> HashMap<(&str, &str), String> {
     let mut symbols = HashMap::new();
     for node in nodes {

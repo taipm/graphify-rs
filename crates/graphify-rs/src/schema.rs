@@ -195,6 +195,9 @@ pub struct RawCall {
     pub python_receiver_shadowed: Option<bool>,
     pub python_dotted_receiver: Option<String>,
     pub python_ctor_receiver: Option<String>,
+    pub python_attr_read: bool,
+    pub python_local: Option<String>,
+    pub python_import_file: Option<String>,
     pub source_file: String,
     pub source_location: Option<String>,
 }

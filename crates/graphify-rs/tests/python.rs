@@ -127,6 +127,76 @@ fn kit_edges_match_python_graphify() {
 }
 
 #[test]
+fn kit_inferred_edges_match_python_graphify() {
+    let extracted = Corpus::fixture("golden-inferred", "python").extract();
+    let graph = serde_json::to_value(extracted.graph).unwrap();
+    let inferred = |graph: &Value| {
+        let links: Vec<Value> = graph["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|edge| edge["confidence"] == "INFERRED")
+            .cloned()
+            .collect();
+        Value::Array(links)
+    };
+    assert_same_rows(&inferred(&graph), &inferred(&golden()), &EDGE_FIELDS);
+}
+
+#[test]
+fn inferred_category_goldens_match_python_graphify() {
+    for name in ["unique", "indirect", "uses", "alias", "property"] {
+        let extracted = Corpus::fixture(
+            &format!("inferred-{name}"),
+            &format!("python_inferred/{name}"),
+        )
+        .extract();
+        let graph = extracted.graph;
+        let golden: Value = serde_json::from_str(
+            &fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/python_inferred")
+                    .join(name)
+                    .join("graph.golden.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let inferred = |links: &[graphify_rs::schema::Edge]| {
+            let mut rows: Vec<(String, String, String)> = links
+                .iter()
+                .filter(|edge| edge.confidence == graphify_rs::schema::Confidence::Inferred)
+                .map(|edge| {
+                    (
+                        edge.source.clone(),
+                        edge.target.clone(),
+                        edge.relation.clone(),
+                    )
+                })
+                .collect();
+            rows.sort();
+            rows
+        };
+        let expected: Vec<(String, String, String)> = golden["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|edge| edge["confidence"] == "INFERRED")
+            .map(|edge| {
+                (
+                    edge["source"].as_str().unwrap().to_owned(),
+                    edge["target"].as_str().unwrap().to_owned(),
+                    edge["relation"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        let mut expected = expected;
+        expected.sort();
+        assert_eq!(inferred(&graph.links), expected, "{name}");
+    }
+}
+
+#[test]
 fn python_output_satisfies_the_schema() {
     let extracted = Corpus::fixture("schema", "python").extract();
     let graph = serde_json::to_value(extracted.graph).unwrap();
@@ -197,7 +267,7 @@ fn classes_inheritance_methods_nested_functions_decorators_annotations_and_impor
     );
     assert!(
         graph.links.iter().any(|edge| {
-            edge.relation == "references"
+            matches!(edge.relation.as_str(), "references" | "uses")
                 && matches!(
                     edge.context.as_deref(),
                     Some("parameter_type" | "return_type")

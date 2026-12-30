@@ -6,9 +6,11 @@ mod definitions;
 pub(crate) mod facts;
 mod ids;
 mod imports;
+mod indirect;
 mod items;
 pub(crate) mod modules;
 pub(crate) mod names;
+mod properties;
 mod rationale;
 mod receiver;
 mod scope;
@@ -57,13 +59,17 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     let mut extractor = Extractor::new(root, path, source, tree_root);
     extractor.walk(tree_root, None);
     extractor.record_aliases();
-    let (call_edges, raw_calls) = calls::extract(&extractor);
+    let (call_edges, mut raw_calls) = calls::extract(&extractor);
+    let (indirect_edges, indirect_raw) = indirect::extract(&extractor, &call_edges, &raw_calls);
+    raw_calls.extend(indirect_raw);
+    raw_calls.extend(properties::extract(&extractor));
     let Extractor {
         mut nodes,
         mut edges,
         ..
     } = extractor;
     edges.extend(call_edges);
+    edges.extend(indirect_edges);
     let file_id = make_id(&[&file_stem(path)]);
     rationale::extract(path, source, tree_root, &file_id, &mut nodes, &mut edges);
     let mut python_unresolved = std::collections::HashMap::new();
@@ -228,6 +234,23 @@ impl<'t> Extractor<'t> {
 
     pub(super) fn imported_name<'a>(&'a self, name: &'a str) -> &'a str {
         self.aliases.get(name).map(String::as_str).unwrap_or(name)
+    }
+
+    pub(super) fn stamp_raw(&self, written: &str, raw: &mut crate::schema::RawCall) {
+        raw.python_local = Some(written.to_owned());
+        if let Some((imported, file, body)) = self.edges.iter().find_map(|edge| {
+            let import = edge.python_import.as_ref()?;
+            let file = import.target_file.clone()?;
+            import.bindings.iter().find_map(|(imported, local)| {
+                (local == written)
+                    .then(|| (imported.clone(), file.clone(), edge.python_body_import))
+            })
+        }) {
+            raw.callee = imported;
+            if !body {
+                raw.python_import_file = Some(file);
+            }
+        }
     }
 
     pub(super) fn named(&mut self, name: &str, line: usize) -> String {

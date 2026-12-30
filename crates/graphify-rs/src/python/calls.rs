@@ -7,7 +7,7 @@ use tree_sitter::Node;
 use crate::python::Extractor;
 use crate::python::names::BUILTIN_NAMES;
 use crate::python::receiver::{ImportRoot, ModuleInstances, ReceiverGuard};
-use crate::python::scope::{ComprehensionTargets, local_names};
+use crate::python::scope::{ComprehensionTargets, enclosing_locals, local_names};
 use crate::python::shadow::Scopes;
 use crate::python::typing::{class_ref, local_types, self_attribute_types};
 use crate::schema::{Confidence, Edge, RawCall};
@@ -23,7 +23,7 @@ pub fn extract(file: &Extractor) -> (Vec<Edge>, Vec<RawCall>) {
 
 struct CallWalker<'e, 't> {
     file: &'e Extractor<'t>,
-    locals: HashMap<String, HashSet<&'t str>>,
+    locals: HashMap<String, HashSet<String>>,
     types: HashMap<String, HashMap<&'t str, crate::python::typing::LocalType<'t>>>,
     scopes: Scopes<'t>,
     guard: ReceiverGuard<'t>,
@@ -83,13 +83,15 @@ impl<'e, 't> CallWalker<'e, 't> {
                 if let Some(target) = self.lookup(caller, callee) {
                     self.emit(caller, &target, line);
                 } else {
-                    self.raw_calls.push(RawCall {
+                    let mut raw = RawCall {
                         caller_nid: caller.to_owned(),
-                        callee: callee.to_owned(),
+                        callee: written.to_owned(),
                         source_file: self.file.path.to_owned(),
                         source_location: Some(format!("L{line}")),
                         ..RawCall::default()
-                    });
+                    };
+                    self.file.stamp_raw(written, &mut raw);
+                    self.raw_calls.push(raw);
                 }
             }
             "attribute" => {
@@ -169,59 +171,7 @@ impl<'e, 't> CallWalker<'e, 't> {
         }
     }
 
-    fn indirect_args(&mut self, node: Node<'t>, caller: &str) {
-        let Some(arguments) = node.child_by_field_name("arguments") else {
-            return;
-        };
-        for argument in children(arguments) {
-            let ident = if argument.kind() == "keyword_argument" {
-                argument.child_by_field_name("value")
-            } else {
-                Some(argument)
-            };
-            let Some(ident) = ident.filter(|ident| ident.kind() == "identifier") else {
-                continue;
-            };
-            let written = text(ident, self.file.source);
-            if matches!(written, "self" | "cls") || self.locals(caller).contains(written) {
-                continue;
-            }
-            let name = self.file.imported_name(written);
-            let line = line(ident);
-            if let Some(target) = self.lookup(caller, name) {
-                let callable = self
-                    .file
-                    .nodes
-                    .iter()
-                    .find(|node| node.id == target)
-                    .is_some_and(|node| node.callable && !node.callable_class);
-                if callable && target != caller {
-                    self.edges.push(Edge {
-                        source: caller.to_owned(),
-                        target,
-                        relation: "indirect_call".to_owned(),
-                        context: Some("argument".to_owned()),
-                        confidence: Confidence::Inferred,
-                        confidence_score: Some(0.85),
-                        source_file: self.file.path.to_owned(),
-                        source_location: Some(format!("L{line}")),
-                        weight: Some(1.0),
-                        ..Edge::default()
-                    });
-                }
-            } else {
-                self.raw_calls.push(RawCall {
-                    caller_nid: caller.to_owned(),
-                    callee: name.to_owned(),
-                    indirect: true,
-                    context: Some("argument".to_owned()),
-                    source_file: self.file.path.to_owned(),
-                    source_location: Some(format!("L{line}")),
-                    ..RawCall::default()
-                });
-            }
-        }
-    }
+    fn indirect_args(&mut self, _node: Node<'t>, _caller: &str) {}
 
     fn lookup(&self, caller: &str, name: &str) -> Option<String> {
         let mut scope = Some(caller);
@@ -268,15 +218,25 @@ impl<'e, 't> CallWalker<'e, 't> {
         );
     }
 
-    fn locals(&mut self, caller: &str) -> HashSet<&'t str> {
+    fn locals(&mut self, caller: &str) -> HashSet<String> {
         if let Some(locals) = self.locals.get(caller) {
             return locals.clone();
         }
-        let locals = self
+        let mut locals: HashSet<String> = self
             .file
             .function_node(caller)
             .map(|node| local_names(node, self.file.source, ComprehensionTargets::Exclude))
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        locals.extend(enclosing_locals(
+            caller,
+            self.file.source,
+            |id| self.file.function_node(id),
+            &self.file.scope_parents,
+            &self.file.lexical,
+        ));
         self.locals.insert(caller.to_owned(), locals.clone());
         locals
     }

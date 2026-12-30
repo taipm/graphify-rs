@@ -108,20 +108,23 @@ pub fn resolve(corpus: &mut FileExtraction) {
                 let target = method_of(&methods, &nodes, owner, callee)
                     .or_else(|| inherited_method(&methods, &nodes, &inherits, owner, callee));
                 if let Some(target) = target
+                    && let Some(edge) = member_edge(raw, &target, Confidence::Extracted, &nodes)
                     && existing.insert((raw.caller_nid.clone(), target.clone()))
                 {
-                    extra.push(call_edge(raw, &target, Confidence::Extracted));
+                    extra.push(edge);
                 }
             }
             continue;
         }
-        if let Some(receiver_type) = raw.receiver_type.as_deref()
-            && let Some(classes) = class_ids.get(&fold(receiver_type))
-            && classes.len() == 1
-            && let Some(target) = method_of(&methods, &nodes, &classes[0], callee)
-            && existing.insert((raw.caller_nid.clone(), target.clone()))
-        {
-            extra.push(call_edge(raw, &target, Confidence::Inferred));
+        if let Some(receiver_type) = raw.receiver_type.as_deref() {
+            if let Some(classes) = class_ids.get(&fold(receiver_type))
+                && classes.len() == 1
+                && let Some(target) = method_of(&methods, &nodes, &classes[0], callee)
+                && let Some(edge) = member_edge(raw, &target, Confidence::Inferred, &nodes)
+                && existing.insert((raw.caller_nid.clone(), target.clone()))
+            {
+                extra.push(edge);
+            }
             continue;
         }
         let Some(receiver) = raw.receiver.as_deref() else {
@@ -137,9 +140,10 @@ pub fn resolve(corpus: &mut FileExtraction) {
                 continue;
             };
             if let Some(target) = method_of(&methods, &nodes, &classes[0], callee)
+                && let Some(edge) = member_edge(raw, &target, Confidence::Extracted, &nodes)
                 && existing.insert((raw.caller_nid.clone(), target.clone()))
             {
-                extra.push(call_edge(raw, &target, Confidence::Extracted));
+                extra.push(edge);
             }
             continue;
         }
@@ -185,9 +189,10 @@ pub fn resolve(corpus: &mut FileExtraction) {
                 .collect();
             if external.len() == 1
                 && raw.python_receiver_shadowed == Some(false)
+                && let Some(edge) = member_edge(raw, &external[0], Confidence::Extracted, &nodes)
                 && existing.insert((raw.caller_nid.clone(), external[0].clone()))
             {
-                extra.push(call_edge(raw, &external[0], Confidence::Extracted));
+                extra.push(edge);
             }
             continue;
         }
@@ -198,12 +203,53 @@ pub fn resolve(corpus: &mut FileExtraction) {
                 .map(|node| node.id.clone())
         });
         if let Some(target) = target
+            && let Some(edge) = member_edge(raw, &target, Confidence::Extracted, &nodes)
             && existing.insert((raw.caller_nid.clone(), target.clone()))
         {
-            extra.push(call_edge(raw, &target, Confidence::Extracted));
+            extra.push(edge);
         }
     }
     corpus.edges.extend(extra);
+}
+
+fn member_edge(
+    raw: &crate::schema::RawCall,
+    target: &str,
+    confidence: Confidence,
+    nodes: &HashMap<&str, &Node>,
+) -> Option<crate::schema::Edge> {
+    if raw.python_attr_read {
+        let node = nodes.get(target)?;
+        let property = node
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("_py_property"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let label = node
+            .label
+            .trim()
+            .trim_start_matches('.')
+            .trim_end_matches("()");
+        if !property || label != raw.callee {
+            return None;
+        }
+        let mut edge = call_edge(raw, target, confidence);
+        edge.relation = "references".to_owned();
+        edge.context = Some("property_read".to_owned());
+        return Some(edge);
+    }
+    if raw.indirect {
+        let node = nodes.get(target)?;
+        if !node.callable || node.callable_class {
+            return None;
+        }
+        let mut edge = call_edge(raw, target, Confidence::Inferred);
+        edge.relation = "indirect_call".to_owned();
+        edge.context = raw.context.clone();
+        return Some(edge);
+    }
+    Some(call_edge(raw, target, confidence))
 }
 
 fn method_of(
