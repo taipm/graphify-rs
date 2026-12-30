@@ -27,9 +27,9 @@ pub fn extract_config(root: &Path, path: &str, source: &str) -> Result<FileExtra
     let stem = file_stem(path);
     let file_id = make_id(&[&stem]);
     let mut nodes = vec![Node {
-        id: file_id.clone(),
-        label: path.rsplit('/').next().unwrap_or(path).to_owned(),
-        source_file: path.to_owned(),
+        id: file_id.clone().into(),
+        label: path.rsplit('/').next().unwrap_or(path).to_owned().into(),
+        source_file: path.to_owned().into(),
         source_location: Some("L1".to_owned()),
         ..Node::default()
     }];
@@ -103,14 +103,18 @@ impl ConfigWalk<'_> {
                         "imports",
                     ));
                     self.edges.push(declares(&key_id, &dep_id, self.path));
-                    if let Some(node) = self.nodes.iter_mut().find(|node| node.id == key_id) {
+                    if let Some(node) = self
+                        .nodes
+                        .iter_mut()
+                        .find(|node| node.id.as_ref() == key_id)
+                    {
                         let version = text.split_whitespace().collect::<Vec<_>>().join(" ");
                         let version = if version.len() > 40 {
                             format!("{}...", &version[..37])
                         } else {
                             version
                         };
-                        node.label = format!("{key}@{version}");
+                        node.label = format!("{key}@{version}").into();
                     }
                 }
                 Value::String(text) if key == "extends" => {
@@ -160,27 +164,27 @@ fn local_extends(root: &Path, path: &str, reference: &str) -> Option<String> {
 }
 
 fn push_node(nodes: &mut Vec<Node>, id: &str, label: &str, path: &str) {
-    if nodes.iter().any(|node| node.id == id) {
+    if nodes.iter().any(|node| node.id == id.into()) {
         return;
     }
     nodes.push(Node {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        source_file: path.to_owned(),
+        id: id.to_owned().into(),
+        label: label.to_owned().into(),
+        source_file: path.to_owned().into(),
         source_location: Some("L1".to_owned()),
         ..Node::default()
     });
 }
 
 fn push_concept(nodes: &mut Vec<Node>, id: &str, label: &str, path: &str) {
-    if nodes.iter().any(|node| node.id == id) {
+    if nodes.iter().any(|node| node.id == id.into()) {
         return;
     }
     nodes.push(Node {
-        id: id.to_owned(),
-        label: label.to_owned(),
+        id: id.to_owned().into(),
+        label: label.to_owned().into(),
         file_type: FileType::Concept,
-        source_file: path.to_owned(),
+        source_file: path.to_owned().into(),
         source_location: Some("L1".to_owned()),
         ..Node::default()
     });
@@ -188,10 +192,10 @@ fn push_concept(nodes: &mut Vec<Node>, id: &str, label: &str, path: &str) {
 
 fn contains(source: &str, target: &str, path: &str) -> Edge {
     Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: "contains".to_owned(),
-        source_file: path.to_owned(),
+        source: source.to_owned().into(),
+        target: target.to_owned().into(),
+        relation: "contains".to_owned().into(),
+        source_file: path.to_owned().into(),
         source_location: Some("L1".to_owned()),
         weight: Some(1.0),
         ..Edge::default()
@@ -200,11 +204,11 @@ fn contains(source: &str, target: &str, path: &str) -> Edge {
 
 fn import_edge(source: &str, target: &str, path: &str, relation: &str) -> Edge {
     Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: relation.to_owned(),
+        source: source.to_owned().into(),
+        target: target.to_owned().into(),
+        relation: relation.to_owned().into(),
         context: Some("import".to_owned()),
-        source_file: path.to_owned(),
+        source_file: path.to_owned().into(),
         source_location: Some("L1".to_owned()),
         weight: Some(1.0),
         ..Edge::default()
@@ -213,10 +217,10 @@ fn import_edge(source: &str, target: &str, path: &str, relation: &str) -> Edge {
 
 fn declares(source: &str, target: &str, path: &str) -> Edge {
     Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: "declares".to_owned(),
-        source_file: path.to_owned(),
+        source: source.to_owned().into(),
+        target: target.to_owned().into(),
+        relation: "declares".to_owned().into(),
+        source_file: path.to_owned().into(),
         source_location: Some("L1".to_owned()),
         weight: Some(1.0),
         ..Edge::default()
@@ -225,11 +229,11 @@ fn declares(source: &str, target: &str, path: &str) -> Edge {
 
 fn extends_edge(source: &str, target: &str, path: &str) -> Edge {
     Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: "extends".to_owned(),
+        source: source.to_owned().into(),
+        target: target.to_owned().into(),
+        relation: "extends".to_owned().into(),
         context: Some("import".to_owned()),
-        source_file: path.to_owned(),
+        source_file: path.to_owned().into(),
         source_location: Some("L1".to_owned()),
         weight: Some(1.0),
         ..Edge::default()

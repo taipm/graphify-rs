@@ -25,11 +25,11 @@ pub fn imports(file: &mut Extractor, node: Node) {
                 .map(|path| make_id(&[&crate::ids::file_stem(path)]))
                 .unwrap_or_else(|| crate::typescript::paths::external_id(&raw));
             file.edges.push(crate::schema::Edge {
-                source: file.file_id.clone(),
-                target: target.clone(),
-                relation: "imports_from".to_owned(),
+                source: file.file_id.clone().into(),
+                target: target.clone().into(),
+                relation: "imports_from".to_owned().into(),
                 context: Some("import".to_owned()),
-                source_file: file.path.to_owned(),
+                source_file: file.path.to_owned().into(),
                 source_location: Some(format!("L{line}")),
                 weight: Some(1.0),
                 ..crate::schema::Edge::default()
@@ -71,11 +71,11 @@ fn bind_pattern(file: &mut Extractor, name: Node, path: &str, line: usize) {
             file.import_aliases.insert(local.to_owned(), sym.to_owned());
         }
         file.edges.push(crate::schema::Edge {
-            source: file.file_id.clone(),
-            target: make_id(&[&stem, sym]),
-            relation: "imports".to_owned(),
+            source: file.file_id.clone().into(),
+            target: make_id(&[&stem, sym]).into(),
+            relation: "imports".to_owned().into(),
             context: Some("import".to_owned()),
-            source_file: file.path.to_owned(),
+            source_file: file.path.to_owned().into(),
             source_location: Some(format!("L{line}")),
             weight: Some(1.0),
             ..crate::schema::Edge::default()

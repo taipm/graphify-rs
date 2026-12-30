@@ -46,7 +46,7 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
                     std::iter::once(crate::schema::Evidence {
                         confidence: edge.confidence,
                         confidence_score: edge.confidence_score,
-                        source_file: edge.source_file.clone(),
+                        source_file: edge.source_file.to_string(),
                         source_location: edge.source_location.clone(),
                     }),
                 );
@@ -57,16 +57,36 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
         }
     }
     corpus.edges.extend(extra);
-    let direct: std::collections::HashSet<(String, String)> = corpus
+    let direct: std::collections::HashMap<(String, String), String> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "calls")
-        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .filter(|edge| {
+            edge.relation == "calls".into()
+                && edge.context.as_deref() == Some("call")
+                && is_js_ts(&edge.source_file)
+        })
+        .map(|edge| {
+            (
+                (edge.source.to_string(), edge.target.to_string()),
+                edge.source_location.clone().unwrap_or_default(),
+            )
+        })
         .collect();
     corpus.edges.retain(|edge| {
-        edge.relation != "indirect_call"
-            || !direct.contains(&(edge.source.clone(), edge.target.clone()))
+        if edge.relation != "indirect_call".into() {
+            return true;
+        }
+        let key = (edge.source.to_string(), edge.target.to_string());
+        let Some(call_at) = direct.get(&key) else {
+            return true;
+        };
+        edge.source_location.as_deref().unwrap_or("") < call_at.as_str()
     });
+    for edge in &mut corpus.edges {
+        if edge.context.as_deref() == Some("method") {
+            edge.context = Some("call".to_owned());
+        }
+    }
     retarget_type_calls(corpus);
     attribute_underscore_callers(corpus);
 }
@@ -76,7 +96,7 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
         .nodes
         .iter()
         .filter(|node| node.callable_class)
-        .map(|node| node.id.clone())
+        .map(|node| node.id.to_string())
         .collect();
     let functions: Vec<(String, String, String)> = corpus
         .nodes
@@ -84,9 +104,9 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
         .filter(|node| node.callable && !node.callable_class && !node.label.starts_with('.'))
         .map(|node| {
             (
-                node.source_file.clone(),
+                node.source_file.to_string(),
                 crate::ids::normalize_id(node.label.trim_end_matches("()")),
-                node.id.clone(),
+                node.id.to_string(),
             )
         })
         .collect();
@@ -96,26 +116,26 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
         .filter(|node| node.callable_class)
         .map(|node| {
             (
-                node.id.clone(),
+                node.id.to_string(),
                 (
-                    node.source_file.clone(),
+                    node.source_file.to_string(),
                     crate::ids::normalize_id(&node.label),
                 ),
             )
         })
         .collect();
     for edge in &mut corpus.edges {
-        if edge.relation != "calls" || !types.contains(&edge.target) {
+        if edge.relation.as_ref() != "calls" || !types.contains(edge.target.as_ref()) {
             continue;
         }
-        let Some((file, name)) = type_files.get(&edge.target) else {
+        let Some((file, name)) = type_files.get(edge.target.as_ref()) else {
             continue;
         };
         let type_label = corpus
             .nodes
             .iter()
             .find(|node| node.id == edge.target)
-            .map(|node| node.label.clone())
+            .map(|node| node.label.to_string())
             .unwrap_or_default();
         let matches: Vec<&String> = functions
             .iter()
@@ -123,13 +143,14 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
                 source == file
                     && label == name
                     && corpus.nodes.iter().any(|node| {
-                        node.id == *id && node.label.trim_end_matches("()") != type_label
+                        node.id.as_ref() == id.as_str()
+                            && node.label.trim_end_matches("()") != type_label
                     })
             })
             .map(|(_, _, id)| id)
             .collect();
         if let [id] = matches.as_slice() {
-            edge.target = (*id).clone();
+            edge.target = (*id).clone().into();
         }
     }
 }
@@ -140,17 +161,19 @@ fn attribute_underscore_callers(corpus: &mut FileExtraction) {
         .iter()
         .map(|node| {
             (
-                node.id.as_str(),
-                (node.label.as_str(), node.source_file.as_str()),
+                node.id.as_ref(),
+                (node.label.as_ref(), node.source_file.as_ref()),
             )
         })
         .collect();
     let mut extra = Vec::new();
     for edge in &corpus.edges {
-        if edge.relation != "calls" || edge.confidence != crate::schema::Confidence::Extracted {
+        if edge.relation != "calls".into()
+            || edge.confidence != crate::schema::Confidence::Extracted
+        {
             continue;
         }
-        let Some((label, source_file)) = nodes.get(edge.source.as_str()).copied() else {
+        let Some((label, source_file)) = nodes.get(edge.source.as_ref()).copied() else {
             continue;
         };
         if !label.starts_with('_') {
@@ -159,7 +182,7 @@ fn attribute_underscore_callers(corpus: &mut FileExtraction) {
         let stem = crate::ids::file_stem(source_file);
         let name = label.trim_end_matches("()");
         let plain = crate::ids::make_id(&[&stem, name]);
-        if plain == edge.source {
+        if plain.as_str() == edge.source.as_ref() {
             continue;
         }
         if !nodes
@@ -169,14 +192,14 @@ fn attribute_underscore_callers(corpus: &mut FileExtraction) {
             continue;
         }
         let target_file = nodes
-            .get(edge.target.as_str())
+            .get(edge.target.as_ref())
             .map(|(_, file)| *file)
             .unwrap_or("");
         if target_file == source_file {
             continue;
         }
         let mut copy = edge.clone();
-        copy.source = plain;
+        copy.source = plain.into();
         copy.confidence_score = None;
         extra.push(copy);
     }
@@ -201,16 +224,16 @@ impl CallSites {
     }
 
     fn record(&mut self, extra: bool, index: usize, edge: &Edge) {
-        if edge.relation != "calls" {
+        if edge.relation != "calls".into() {
             return;
         }
         let location = edge.source_location.clone().unwrap_or_default();
         self.by_site
-            .entry((edge.source.clone(), location))
+            .entry((edge.source.to_string(), location))
             .or_default()
             .push((extra, index));
         self.by_target
-            .entry((edge.source.clone(), edge.target.clone()))
+            .entry((edge.source.to_string(), edge.target.to_string()))
             .or_insert((extra, index));
     }
 
@@ -227,7 +250,7 @@ impl CallSites {
         index: &CallIndex,
     ) -> Option<(bool, usize)> {
         let location = edge.source_location.clone().unwrap_or_default();
-        if let Some(slots) = self.by_site.get(&(edge.source.clone(), location)) {
+        if let Some(slots) = self.by_site.get(&(edge.source.to_string(), location)) {
             for (from_extra, slot) in slots {
                 let seen = if *from_extra {
                     &extra[*slot]
@@ -240,20 +263,21 @@ impl CallSites {
             }
         }
         self.by_target
-            .get(&(edge.source.clone(), edge.target.clone()))
+            .get(&(edge.source.to_string(), edge.target.to_string()))
             .copied()
     }
 }
 
 fn provisional_site(seen: &Edge, edge: &Edge, callee: &str, index: &CallIndex) -> bool {
-    if seen.relation != "calls"
+    if seen.relation != "calls".into()
         || seen.source != edge.source
         || seen.source_location != edge.source_location
         || seen.target == edge.target
     {
         return false;
     }
-    seen.target == crate::ids::make_id(&[callee]) || index.file_nodes.contains(&seen.target)
+    seen.target.as_ref() == crate::ids::make_id(&[callee])
+        || index.file_nodes.contains(seen.target.as_ref())
 }
 
 fn resolve_one(
@@ -264,14 +288,14 @@ fn resolve_one(
     corpus: &FileExtraction,
     index: &CallIndex,
 ) -> Option<Edge> {
-    if let Some(target) = locals.get(&(call.source_file.clone(), call.callee.clone())) {
+    if let Some(target) = locals.get(&(call.source_file.to_string(), call.callee.to_string())) {
         return Some(call_edge(
             call,
             index.constructor_id(target).unwrap_or(target),
             Confidence::Extracted,
         ));
     }
-    let candidates = by_name.get(&call.callee)?;
+    let candidates = by_name.get(call.callee.as_ref())?;
     let nodes: Vec<&crate::schema::Node> = candidates
         .iter()
         .filter_map(|slot| corpus.nodes.get(*slot))
@@ -288,7 +312,7 @@ fn resolve_one(
             call,
             index
                 .constructor_id(&target.id)
-                .unwrap_or(target.id.as_str()),
+                .unwrap_or(target.id.as_ref()),
             Confidence::Extracted,
         ));
     }
@@ -297,7 +321,7 @@ fn resolve_one(
         .copied()
         .filter(|node| {
             node.source_file != call.source_file
-                && imports.contains(&(call.source_file.clone(), node.id.clone()))
+                && imports.contains(&(call.source_file.to_string(), node.id.to_string()))
         })
         .collect();
     let imported: Vec<&crate::schema::Node> = if direct.is_empty() {
@@ -317,7 +341,7 @@ fn resolve_one(
             call,
             index
                 .constructor_id(&target.id)
-                .unwrap_or(target.id.as_str()),
+                .unwrap_or(target.id.as_ref()),
             Confidence::Extracted,
         )),
         [] => None,
@@ -337,7 +361,7 @@ fn resolve_indirect(
     index: &CallIndex,
 ) -> Option<Edge> {
     let candidates: Vec<&crate::schema::Node> = by_name
-        .get(&call.callee)?
+        .get(call.callee.as_ref())?
         .iter()
         .filter_map(|slot| corpus.nodes.get(*slot))
         .filter(|node| {
@@ -352,7 +376,7 @@ fn resolve_indirect(
         .copied()
         .filter(|node| node.source_file == call.source_file)
         .collect();
-    let target = if crate::builtins::LANGUAGE_GLOBALS.contains(&call.callee.as_str()) {
+    let target = if crate::builtins::LANGUAGE_GLOBALS.contains(&call.callee.as_ref()) {
         match local.as_slice() {
             [target] => *target,
             _ => return None,
@@ -364,13 +388,13 @@ fn resolve_indirect(
         return None;
     }
     Some(Edge {
-        source: call.caller_nid.clone(),
-        target: target.id.clone(),
-        relation: "indirect_call".to_owned(),
+        source: call.caller_nid.to_string().into(),
+        target: target.id.to_string().into(),
+        relation: "indirect_call".to_owned().into(),
         context: call.context.clone(),
         confidence: Confidence::Inferred,
         confidence_score: Some(0.85),
-        source_file: call.source_file.clone(),
+        source_file: call.source_file.to_string().into(),
         source_location: call.source_location.clone(),
         weight: Some(1.0),
         ..Edge::default()
@@ -389,7 +413,7 @@ fn pick_indirect<'a>(
     let symbol: Vec<&crate::schema::Node> = candidates
         .iter()
         .copied()
-        .filter(|node| imports.contains(&(call.source_file.clone(), node.id.clone())))
+        .filter(|node| imports.contains(&(call.source_file.to_string(), node.id.to_string())))
         .collect();
     if let [target] = symbol.as_slice() {
         return Some(*target);
@@ -424,24 +448,31 @@ fn import_index(corpus: &FileExtraction) -> HashSet<(String, String)> {
     corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "imports" || edge.relation == "re_exports")
-        .map(|edge| (edge.source_file.clone(), edge.target.clone()))
+        .filter(|edge| {
+            edge.relation.as_ref() == "imports" || edge.relation.as_ref() == "re_exports"
+        })
+        .map(|edge| (edge.source_file.to_string(), edge.target.to_string()))
         .collect()
 }
 
 fn call_edge(call: &RawCall, target: &str, confidence: Confidence) -> Edge {
     Edge {
-        source: call.caller_nid.clone(),
-        target: target.to_owned(),
-        relation: "calls".to_owned(),
-        context: Some("call".to_owned()),
+        source: call.caller_nid.to_string().into(),
+        target: target.to_owned().into(),
+        relation: "calls".to_owned().into(),
+        context: Some(
+            call.context
+                .clone()
+                .filter(|context| context == "method")
+                .unwrap_or_else(|| "call".to_owned()),
+        ),
         confidence,
         confidence_score: Some(if confidence == Confidence::Inferred {
             0.85
         } else {
             1.0
         }),
-        source_file: call.source_file.clone(),
+        source_file: call.source_file.to_string().into(),
         source_location: call.source_location.clone(),
         weight: Some(1.0),
         ..Edge::default()

@@ -63,19 +63,19 @@ pub fn collapse(corpus: &mut FileExtraction) {
     let spoken: std::collections::HashSet<(String, String)> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation != "contains")
+        .filter(|edge| edge.relation != "contains".into())
         .map(pair)
         .collect();
     let functions: std::collections::HashSet<&str> = corpus
         .nodes
         .iter()
         .filter(|node| node.label.ends_with("()"))
-        .map(|node| node.id.as_str())
+        .map(|node| node.id.as_ref())
         .collect();
     corpus.edges.retain(|edge| {
-        !(edge.relation == "contains"
+        !(edge.relation == "contains".into()
             && ts_edge(edge)
-            && functions.contains(edge.source.as_str())
+            && functions.contains(edge.source.as_ref())
             && spoken.contains(&pair(edge)))
     });
 }
@@ -84,7 +84,7 @@ fn evidence(edge: &Edge) -> crate::schema::Evidence {
     crate::schema::Evidence {
         confidence: edge.confidence,
         confidence_score: edge.confidence_score,
-        source_file: edge.source_file.clone(),
+        source_file: edge.source_file.to_string(),
         source_location: edge.source_location.clone(),
     }
 }
@@ -98,43 +98,44 @@ fn ts_edge(edge: &Edge) -> bool {
 
 fn pair(edge: &Edge) -> (String, String) {
     if edge.source <= edge.target {
-        (edge.source.clone(), edge.target.clone())
+        (edge.source.to_string(), edge.target.to_string())
     } else {
-        (edge.target.clone(), edge.source.clone())
+        (edge.target.to_string(), edge.source.to_string())
     }
 }
 
 fn wins(incoming: &Edge, existing: &Edge) -> bool {
-    if incoming.relation == "calls" && existing.relation == "contains" {
-        return true;
-    }
-    if incoming.relation == "contains" && existing.relation == "calls" {
-        return false;
+    let call_pair = matches!(
+        (incoming.relation.as_ref(), existing.relation.as_ref()),
+        ("calls", "indirect_call") | ("indirect_call", "calls")
+    );
+    if call_pair && incoming.source == existing.source && incoming.target == existing.target {
+        return location_key(incoming) < location_key(existing);
     }
     let reverse = incoming.source == existing.target && incoming.target == existing.source;
     if reverse
-        && STRUCTURAL.contains(&existing.relation.as_str())
-        && USAGE.contains(&incoming.relation.as_str())
+        && STRUCTURAL.contains(&existing.relation.as_ref())
+        && USAGE.contains(&incoming.relation.as_ref())
     {
         return false;
     }
-    if GENERIC.contains(&incoming.relation.as_str())
-        && !GENERIC.contains(&existing.relation.as_str())
+    if GENERIC.contains(&incoming.relation.as_ref())
+        && !GENERIC.contains(&existing.relation.as_ref())
     {
         return false;
     }
-    if incoming.relation == "imports" && existing.relation == "calls" {
+    if incoming.relation.as_ref() == "imports" && existing.relation.as_ref() == "calls" {
         return false;
     }
     if incoming.target.starts_with("ref_")
-        && incoming.relation == "re_exports"
-        && existing.relation == "imports_from"
+        && incoming.relation == "re_exports".into()
+        && existing.relation == "imports_from".into()
     {
         return false;
     }
     if incoming.target.starts_with("ref_")
-        && incoming.relation == "imports_from"
-        && existing.relation == "re_exports"
+        && incoming.relation == "imports_from".into()
+        && existing.relation == "re_exports".into()
     {
         return true;
     }
@@ -157,7 +158,7 @@ fn location_key(edge: &Edge) -> (u32, &str) {
         .and_then(|loc| loc.strip_prefix('L'))
         .and_then(|loc| loc.parse().ok())
         .unwrap_or(u32::MAX);
-    (line, edge.source_file.as_str())
+    (line, edge.source_file.as_ref())
 }
 
 fn rank(confidence: Confidence) -> u8 {

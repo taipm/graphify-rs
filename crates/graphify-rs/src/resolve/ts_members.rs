@@ -20,7 +20,7 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
     let mut extra = Vec::new();
     for call in pending {
         if call.receiver.as_deref() == Some("this")
-            && let Some(owner) = index.method_owner.get(&call.caller_nid)
+            && let Some(owner) = index.method_owner.get(call.caller_nid.as_ref())
             && let Some(target) = index.inherited_method(owner, &call.callee)
         {
             extra.push(member_edge(&call, &target, Confidence::Extracted));
@@ -29,7 +29,7 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
         if call.receiver.as_deref() == Some("super")
             && let Some(owner) = call.receiver_type.as_deref()
             && let Some(base) = index.heritage.get(owner)
-            && let Some(target) = index.methods.get(&(base.clone(), call.callee.clone()))
+            && let Some(target) = index.methods.get(&(base.clone(), call.callee.to_string()))
         {
             extra.push(member_edge(&call, target, Confidence::Extracted));
             continue;
@@ -39,7 +39,7 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
             && let Some(class_id) = index
                 .class_in_file(&call.source_file, receiver)
                 .or_else(|| index.unique_class(receiver))
-            && let Some(target) = index.methods.get(&(class_id, call.callee.clone()))
+            && let Some(target) = index.methods.get(&(class_id, call.callee.to_string()))
         {
             extra.push(member_edge(&call, target, Confidence::Extracted));
             continue;
@@ -53,7 +53,7 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
         if index.typed_scope(&call)
             && let Some(type_name) = call.receiver_type.as_deref()
             && let Some(type_id) = index.visible_type(&call.source_file, type_name)
-            && let Some(target) = index.methods.get(&(type_id, call.callee.clone()))
+            && let Some(target) = index.methods.get(&(type_id, call.callee.to_string()))
         {
             extra.push(member_edge(&call, target, Confidence::Inferred));
         }
@@ -72,6 +72,7 @@ struct MemberIndex {
     file_nodes: HashMap<String, String>,
     imported_symbols: HashSet<(String, String)>,
     imported_files: HashMap<String, HashSet<String>>,
+    file_imports: HashMap<String, Vec<String>>,
     nodes_by_file: HashMap<String, Vec<(String, String, bool)>>,
 }
 
@@ -82,10 +83,10 @@ impl MemberIndex {
             .iter()
             .map(|node| {
                 (
-                    node.id.as_str(),
+                    node.id.as_ref(),
                     (
-                        node.label.as_str(),
-                        node.source_file.as_str(),
+                        node.label.as_ref(),
+                        node.source_file.as_ref(),
                         node.callable,
                         node.callable_class,
                     ),
@@ -100,41 +101,43 @@ impl MemberIndex {
         let mut imported_files: HashMap<String, HashSet<String>> = HashMap::new();
         let mut file_imports: HashMap<String, Vec<String>> = HashMap::new();
         for edge in &corpus.edges {
-            match edge.relation.as_str() {
+            match edge.relation.as_ref() {
                 "method" => {
-                    method_owner.insert(edge.target.clone(), edge.source.clone());
-                    if let Some((label, _, _, _)) = labels.get(edge.target.as_str()) {
+                    method_owner.insert(edge.target.to_string(), edge.source.to_string());
+                    if let Some((label, _, _, _)) = labels.get(edge.target.as_ref()) {
                         let name = label.trim_end_matches("()").trim_start_matches('.');
-                        methods.insert((edge.source.clone(), name.to_owned()), edge.target.clone());
+                        methods.insert(
+                            (edge.source.to_string(), name.to_owned()),
+                            edge.target.to_string(),
+                        );
                     }
                 }
                 "inherits" => {
-                    heritage.insert(edge.source.clone(), edge.target.clone());
+                    heritage.insert(edge.source.to_string(), edge.target.to_string());
                 }
                 "contains" => {
-                    contains_parent.insert(edge.target.clone(), edge.source.clone());
+                    contains_parent.insert(edge.target.to_string(), edge.source.to_string());
                 }
                 "imports" => {
-                    imported_symbols.insert((edge.source_file.clone(), edge.target.clone()));
-                    if let Some((_, file, _, _)) = labels.get(edge.target.as_str()) {
+                    imported_symbols
+                        .insert((edge.source_file.to_string(), edge.target.to_string()));
+                    if let Some((_, file, _, _)) = labels.get(edge.target.as_ref()) {
                         imported_files
-                            .entry(edge.source_file.clone())
+                            .entry(edge.source_file.to_string())
                             .or_default()
                             .insert((*file).to_owned());
                     }
                 }
                 "imports_from" => {
-                    if let Some((label, file, _, _)) = labels.get(edge.target.as_str())
+                    if let Some((label, file, _, _)) = labels.get(edge.target.as_ref())
                         && *label == file_label(file)
                     {
                         file_imports
-                            .entry(edge.source_file.clone())
+                            .entry(edge.source_file.to_string())
                             .or_default()
                             .push((*file).to_owned());
-                    }
-                    if let Some((_, file, _, _)) = labels.get(edge.target.as_str()) {
                         imported_files
-                            .entry(edge.source_file.clone())
+                            .entry(edge.source_file.to_string())
                             .or_default()
                             .insert((*file).to_owned());
                     }
@@ -148,28 +151,27 @@ impl MemberIndex {
         let mut file_nodes = HashMap::new();
         let mut nodes_by_file: HashMap<String, Vec<(String, String, bool)>> = HashMap::new();
         for node in &corpus.nodes {
-            if node.label == file_label(&node.source_file) {
-                file_nodes.insert(node.source_file.clone(), node.id.clone());
+            if node.label == file_label(&node.source_file).into() {
+                file_nodes.insert(node.source_file.to_string(), node.id.to_string());
             }
             if node.callable_class && is_js_ts(&node.source_file) {
                 classes_by_file.insert(
-                    (node.source_file.clone(), node.label.clone()),
-                    node.id.clone(),
+                    (node.source_file.to_string(), node.label.to_string()),
+                    node.id.to_string(),
                 );
-                class_file.insert(node.id.clone(), node.source_file.clone());
+                class_file.insert(node.id.to_string(), node.source_file.to_string());
                 classes_by_name
-                    .entry(node.label.clone())
+                    .entry(node.label.to_string())
                     .or_default()
-                    .push(node.id.clone());
+                    .push(node.id.to_string());
             }
             if is_js_ts(&node.source_file) {
                 nodes_by_file
-                    .entry(node.source_file.clone())
+                    .entry(node.source_file.to_string())
                     .or_default()
-                    .push((node.id.clone(), node.label.clone(), node.callable));
+                    .push((node.id.to_string(), node.label.to_string(), node.callable));
             }
         }
-        let _ = file_imports;
         Self {
             methods,
             method_owner,
@@ -181,6 +183,7 @@ impl MemberIndex {
             file_nodes,
             imported_symbols,
             imported_files,
+            file_imports,
             nodes_by_file,
         }
     }
@@ -210,12 +213,12 @@ impl MemberIndex {
     }
 
     fn typed_scope(&self, call: &crate::schema::RawCall) -> bool {
-        if self.method_owner.contains_key(&call.caller_nid) {
+        if self.method_owner.contains_key(call.caller_nid.as_ref()) {
             return true;
         }
         self.contains_parent
-            .get(&call.caller_nid)
-            .is_some_and(|parent| self.file_nodes.get(&call.source_file) == Some(parent))
+            .get(call.caller_nid.as_ref())
+            .is_some_and(|parent| self.file_nodes.get(call.source_file.as_ref()) == Some(parent))
     }
 
     fn visible_type(&self, path: &str, name: &str) -> Option<String> {
@@ -246,9 +249,13 @@ impl MemberIndex {
 
     fn namespace_member(&self, path: &str, receiver: &str, callee: &str) -> Option<String> {
         let _ = receiver;
-        let imported = self.imported_files.get(path)?;
+        let imported = self.file_imports.get(path)?;
         let mut matches = Vec::new();
+        let mut seen = HashSet::new();
         for file in imported {
+            if !seen.insert(file.as_str()) {
+                continue;
+            }
             let Some(nodes) = self.nodes_by_file.get(file) else {
                 continue;
             };
@@ -271,9 +278,9 @@ fn file_label(path: &str) -> &str {
 
 fn member_edge(call: &crate::schema::RawCall, target: &str, confidence: Confidence) -> Edge {
     Edge {
-        source: call.caller_nid.clone(),
-        target: target.to_owned(),
-        relation: "calls".to_owned(),
+        source: call.caller_nid.to_string().into(),
+        target: target.to_owned().into(),
+        relation: "calls".to_owned().into(),
         context: Some("call".to_owned()),
         confidence,
         confidence_score: Some(if confidence == Confidence::Inferred {
@@ -281,7 +288,7 @@ fn member_edge(call: &crate::schema::RawCall, target: &str, confidence: Confiden
         } else {
             1.0
         }),
-        source_file: call.source_file.clone(),
+        source_file: call.source_file.to_string().into(),
         source_location: call.source_location.clone(),
         weight: Some(1.0),
         ..Edge::default()

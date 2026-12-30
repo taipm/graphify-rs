@@ -25,8 +25,8 @@ impl Lookup {
         let mut nodes = HashMap::new();
         for node in &corpus.nodes {
             nodes.insert(
-                node.id.clone(),
-                (node.label.clone(), node.source_file.clone()),
+                node.id.to_string(),
+                (node.label.to_string(), node.source_file.to_string()),
             );
         }
         let mut folded: HashMap<(String, String), Vec<String>> = HashMap::new();
@@ -39,17 +39,17 @@ impl Lookup {
         let mut reexports: HashMap<String, Vec<String>> = HashMap::new();
         let mut named_reexports = std::collections::HashSet::new();
         for edge in &corpus.edges {
-            if edge.relation != "re_exports" {
+            if edge.relation != "re_exports".into() {
                 continue;
             }
             reexports
-                .entry(edge.source.clone())
+                .entry(edge.source.to_string())
                 .or_default()
-                .push(edge.target.clone());
-            if let Some((label, file)) = nodes.get(&edge.target)
+                .push(edge.target.to_string());
+            if let Some((label, file)) = nodes.get(edge.target.as_ref())
                 && label != file_name(file)
             {
-                named_reexports.insert((edge.source_file.clone(), file.clone()));
+                named_reexports.insert((edge.source_file.to_string(), file.clone()));
             }
         }
         Self {

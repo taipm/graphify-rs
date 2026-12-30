@@ -10,7 +10,7 @@ impl GraphIndex {
     pub fn new(corpus: &FileExtraction) -> Self {
         let mut nodes = HashMap::new();
         for (index, node) in corpus.nodes.iter().enumerate() {
-            nodes.insert(node.id.clone(), index);
+            nodes.insert(node.id.to_string(), index);
         }
         Self { nodes }
     }

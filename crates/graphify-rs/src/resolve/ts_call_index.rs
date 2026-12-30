@@ -16,26 +16,26 @@ impl CallIndex {
         let labels: HashMap<&str, &str> = corpus
             .nodes
             .iter()
-            .map(|node| (node.id.as_str(), node.label.as_str()))
+            .map(|node| (node.id.as_ref(), node.label.as_ref()))
             .collect();
         let mut constructors = HashMap::new();
         let mut imports_from = HashSet::new();
         for edge in &corpus.edges {
-            if edge.relation == "method"
-                && labels.get(edge.target.as_str()) == Some(&".constructor()")
+            if edge.relation == "method".into()
+                && labels.get(edge.target.as_ref()) == Some(&".constructor()")
             {
-                constructors.insert(edge.source.clone(), edge.target.clone());
+                constructors.insert(edge.source.to_string(), edge.target.to_string());
             }
-            if edge.relation == "imports_from" || edge.relation == "re_exports" {
-                imports_from.insert((edge.source.clone(), edge.target.clone()));
+            if edge.relation.as_ref() == "imports_from" || edge.relation.as_ref() == "re_exports" {
+                imports_from.insert((edge.source.to_string(), edge.target.to_string()));
             }
         }
         let mut file_ids = HashMap::new();
         let mut file_nodes = HashSet::new();
         for node in &corpus.nodes {
-            if node.label == file_name(&node.source_file) {
-                file_ids.insert(node.source_file.clone(), node.id.clone());
-                file_nodes.insert(node.id.clone());
+            if node.label == file_name(&node.source_file).into() {
+                file_ids.insert(node.source_file.to_string(), node.id.to_string());
+                file_nodes.insert(node.id.to_string());
             }
         }
         Self {

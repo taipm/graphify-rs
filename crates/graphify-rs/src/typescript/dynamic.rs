@@ -36,11 +36,11 @@ pub fn extract(
             return;
         }
         edges.push(Edge {
-            source: caller,
-            target,
-            relation: "imports_from".to_owned(),
+            source: caller.into(),
+            target: target.into(),
+            relation: "imports_from".to_owned().into(),
             context: Some("import".to_owned()),
-            source_file: path.to_owned(),
+            source_file: path.to_owned().into(),
             source_location: Some(format!("L{}", line(node))),
             weight: Some(1.0),
             ..Edge::default()
@@ -78,21 +78,21 @@ fn rescue(
         }
         let line = format!("L{}", line_no + 1);
         let already = edges.iter().any(|edge| {
-            edge.relation == "imports_from"
-                && edge.source == file_id
+            edge.relation == "imports_from".into()
+                && edge.source == file_id.into()
                 && edge.source_location.as_deref() == Some(line.as_str())
-                && (edge.target == target
-                    || edge.target == crate::typescript::paths::external_id(&raw))
+                && (edge.target.as_ref() == target
+                    || edge.target == crate::typescript::paths::external_id(&raw).into())
                 && edge.context.as_deref() == Some("import")
         });
         if already {
             continue;
         }
         edges.push(Edge {
-            source: file_id.to_owned(),
-            target,
-            relation: "dynamic_import".to_owned(),
-            source_file: path.to_owned(),
+            source: file_id.to_owned().into(),
+            target: target.clone().into(),
+            relation: "dynamic_import".to_owned().into(),
+            source_file: path.to_owned().into(),
             source_location: Some(format!("L{}", line_no + 1)),
             weight: Some(1.0),
             ..Edge::default()
@@ -174,11 +174,11 @@ fn enclosing_caller(
         ) {
             let start = parent.start_position().row + 1;
             if let Some(found) = nodes.iter().find(|item| {
-                item.source_file == path
+                item.source_file == path.into()
                     && item.source_location.as_deref() == Some(&format!("L{start}"))
                     && (item.callable || !item.label.ends_with(".ts"))
             }) {
-                return Some(found.id.clone());
+                return Some(found.id.to_string());
             }
             if matches!(
                 parent.kind(),
@@ -190,9 +190,9 @@ fn enclosing_caller(
             if let Some(name) = enclosing_const(parent, source)
                 && let Some(found) = nodes
                     .iter()
-                    .find(|item| item.source_file == path && item.label == name)
+                    .find(|item| item.source_file.as_ref() == path && item.label.as_ref() == name)
             {
-                return Some(found.id.clone());
+                return Some(found.id.to_string());
             }
         }
         current = parent.parent();
@@ -255,17 +255,18 @@ fn stub(path: &str, raw: &str, nodes: &mut Vec<GraphNode>) -> String {
     if raw.starts_with('.') {
         let joined = relative_stub(path, raw);
         let id = make_id(&[&file_stem(&joined)]);
-        if !nodes.iter().any(|node| node.id == id) {
+        if !nodes.iter().any(|node| node.id.as_ref() == id) {
             nodes.push(GraphNode {
-                id: id.clone(),
+                id: id.clone().into(),
                 label: joined
                     .rsplit('/')
                     .next()
                     .unwrap_or(joined.as_str())
-                    .to_owned(),
+                    .to_owned()
+                    .into(),
                 file_type: FileType::Code,
                 node_type: Some("module".to_owned()),
-                source_file: joined,
+                source_file: joined.into(),
                 ..GraphNode::default()
             });
         }
@@ -273,13 +274,13 @@ fn stub(path: &str, raw: &str, nodes: &mut Vec<GraphNode>) -> String {
     }
     let package = package_name(raw);
     let id = make_id(&[&package]);
-    if !nodes.iter().any(|node| node.id == id) {
+    if !nodes.iter().any(|node| node.id.as_ref() == id) {
         nodes.push(GraphNode {
-            id: id.clone(),
-            label: package.clone(),
+            id: id.clone().into(),
+            label: package.clone().into(),
             file_type: FileType::Code,
             node_type: Some("module".to_owned()),
-            source_file: package,
+            source_file: package.into(),
             ..GraphNode::default()
         });
     }

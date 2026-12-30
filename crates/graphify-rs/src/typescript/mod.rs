@@ -95,8 +95,10 @@ fn module_indirect(
 ) {
     let locals: std::collections::HashMap<&str, &str> = nodes
         .iter()
-        .filter(|node| node.source_file == path && node.callable && !node.label.starts_with('.'))
-        .map(|node| (node.label.trim_end_matches("()"), node.id.as_str()))
+        .filter(|node| {
+            node.source_file == path.into() && node.callable && !node.label.starts_with('.')
+        })
+        .map(|node| (node.label.trim_end_matches("()"), node.id.as_ref()))
         .collect();
     crate::syntax::walk_below(root, |node| {
         if matches!(
@@ -119,24 +121,24 @@ fn module_indirect(
                     let name = crate::syntax::text(ident, source);
                     if let Some(target) = locals.get(name) {
                         edges.push(Edge {
-                            source: file_id.to_owned(),
-                            target: (*target).to_owned(),
-                            relation: "indirect_call".to_owned(),
+                            source: file_id.to_owned().into(),
+                            target: (*target).to_owned().into(),
+                            relation: "indirect_call".to_owned().into(),
                             context: Some("collection".to_owned()),
                             confidence: crate::schema::Confidence::Inferred,
                             confidence_score: Some(0.85),
-                            source_file: path.to_owned(),
+                            source_file: path.to_owned().into(),
                             source_location: Some(format!("L{}", crate::syntax::line(ident))),
                             weight: Some(1.0),
                             ..Edge::default()
                         });
                     } else {
                         raw_calls.push(RawCall {
-                            caller_nid: file_id.to_owned(),
-                            callee: name.to_owned(),
+                            caller_nid: file_id.to_owned().into(),
+                            callee: name.to_owned().into(),
                             indirect: true,
                             context: Some("collection".to_owned()),
-                            source_file: path.to_owned(),
+                            source_file: path.to_owned().into(),
                             source_location: Some(format!("L{}", crate::syntax::line(ident))),
                             ..RawCall::default()
                         });
@@ -228,20 +230,21 @@ impl<'t> Extractor<'t> {
             Some(metadata)
         };
         self.insert_node(schema::Node {
-            id: id.to_owned(),
-            label: label.to_owned(),
+            id: id.to_owned().into(),
+            label: label.to_owned().into(),
             callable,
             callable_class,
             metadata,
-            source_file: self.path.to_owned(),
+            source_file: self.path.to_owned().into(),
             source_location: Some(format!("L{line}")),
             ..schema::Node::default()
         });
     }
 
     pub(super) fn insert_node(&mut self, node: schema::Node) {
-        if self.seen.insert(node.id.clone()) {
-            self.node_index.insert(node.id.clone(), self.nodes.len());
+        if self.seen.insert(node.id.to_string()) {
+            self.node_index
+                .insert(node.id.to_string(), self.nodes.len());
             self.nodes.push(node);
         }
     }
@@ -260,11 +263,11 @@ impl<'t> Extractor<'t> {
         context: Option<&str>,
     ) {
         self.edges.push(Edge {
-            source: source.to_owned(),
-            target: target.to_owned(),
-            relation: relation.to_owned(),
+            source: source.to_owned().into(),
+            target: target.to_owned().into(),
+            relation: relation.to_owned().into(),
             context: context.map(str::to_owned),
-            source_file: self.path.to_owned(),
+            source_file: self.path.to_owned().into(),
             source_location: Some(format!("L{line}")),
             weight: Some(1.0),
             ..Edge::default()

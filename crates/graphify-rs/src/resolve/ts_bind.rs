@@ -47,12 +47,12 @@ pub(super) fn retarget_named_imports(
                     "import"
                 };
                 extra.push(crate::schema::Edge {
-                    source: file_id.clone(),
-                    target,
-                    relation: relation.clone(),
+                    source: file_id.clone().into(),
+                    target: target.into(),
+                    relation: relation.clone().into(),
                     context: Some(context.to_owned()),
                     type_only,
-                    source_file: path.clone(),
+                    source_file: path.clone().into(),
                     source_location: Some(line),
                     weight: Some(1.0),
                     ..crate::schema::Edge::default()
@@ -63,7 +63,7 @@ pub(super) fn retarget_named_imports(
             .iter()
             .map(|edge| {
                 (
-                    edge.source_file.clone(),
+                    edge.source_file.to_string(),
                     edge.source_location.clone().unwrap_or_default(),
                 )
             })
@@ -73,23 +73,23 @@ pub(super) fn retarget_named_imports(
             .iter()
             .map(|node| {
                 (
-                    node.id.clone(),
+                    node.id.to_string(),
                     node.label.trim_end_matches("()").to_owned(),
                 )
             })
             .collect();
         corpus.edges.retain(|edge| {
-            if edge.relation != relation_pass || edge.context.as_deref() == Some("export") {
+            if edge.relation != relation_pass.into() || edge.context.as_deref() == Some("export") {
                 return true;
             }
             if relation_pass == "re_exports" {
                 return false;
             }
             let line = edge.source_location.clone().unwrap_or_default();
-            if !named_lines.contains(&(edge.source_file.clone(), line.clone())) {
+            if !named_lines.contains(&(edge.source_file.to_string(), line.clone())) {
                 return true;
             }
-            let Some(label) = labels.get(&edge.target) else {
+            let Some(label) = labels.get(edge.target.as_ref()) else {
                 return false;
             };
             if label.ends_with(".ts")
@@ -104,7 +104,7 @@ pub(super) fn retarget_named_imports(
                 return false;
             }
             stale.iter().all(|(file, _, _, name, spec_line)| {
-                file != &edge.source_file || spec_line != &line || name != label
+                file.as_str() != edge.source_file.as_ref() || spec_line != &line || name != label
             })
         });
         stale.clear();

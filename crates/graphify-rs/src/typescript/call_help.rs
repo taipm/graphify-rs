@@ -45,13 +45,13 @@ pub fn call_edge(
     confidence: Confidence,
 ) -> Edge {
     Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: "calls".to_owned(),
+        source: source.to_owned().into(),
+        target: target.to_owned().into(),
+        relation: "calls".to_owned().into(),
         context: Some("call".to_owned()),
         confidence,
         confidence_score: (confidence == Confidence::Inferred).then_some(0.85),
-        source_file: path.to_owned(),
+        source_file: path.to_owned().into(),
         source_location: Some(format!("L{line}")),
         weight: Some(1.0),
         ..Edge::default()
@@ -68,12 +68,12 @@ pub fn raw(
     receiver_type: Option<&str>,
 ) -> RawCall {
     RawCall {
-        caller_nid: caller.to_owned(),
-        callee: callee.to_owned(),
+        caller_nid: caller.to_owned().into(),
+        callee: callee.to_owned().into(),
         is_member_call: member,
         receiver: receiver.map(str::to_owned),
         receiver_type: receiver_type.map(str::to_owned),
-        source_file: path.to_owned(),
+        source_file: path.to_owned().into(),
         source_location: Some(format!("L{line}")),
         ..RawCall::default()
     }

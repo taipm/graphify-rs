@@ -66,13 +66,17 @@ fn declaration_id(
     let label_method = format!(".{name}()");
     let label_fn = format!("{name}()");
     nodes.iter().find_map(|item| {
-        if item.source_file != path {
+        if item.source_file != path.into() {
             return None;
         }
-        if (item.label == name || item.label == label_method || item.label == label_fn)
-            && (owner.is_none() || item.id.contains(owner.unwrap_or("")) || item.label == name)
+        if (item.label.as_ref() == name
+            || item.label.as_ref() == label_method
+            || item.label.as_ref() == label_fn)
+            && (owner.is_none()
+                || item.id.contains(owner.unwrap_or(""))
+                || item.label == name.into())
         {
-            return Some(item.id.clone());
+            return Some(item.id.to_string());
         }
         None
     })
@@ -86,11 +90,11 @@ fn emit_refs(node: Node, source: &str, path: &str, owner_id: &str, edges: &mut V
         let target = crate::ids::make_id(&[&name]);
         if target != owner_id {
             edges.push(Edge {
-                source: owner_id.to_owned(),
-                target,
-                relation: "references".to_owned(),
+                source: owner_id.to_owned().into(),
+                target: target.into(),
+                relation: "references".to_owned().into(),
                 context: Some(context),
-                source_file: path.to_owned(),
+                source_file: path.to_owned().into(),
                 source_location: Some(format!("L{line}")),
                 weight: Some(1.0),
                 ..Edge::default()

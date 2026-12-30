@@ -158,8 +158,8 @@ fn import_target(file: &mut Extractor, path: &str) -> String {
     if path.ends_with(".css") {
         let id = format!("ref:stylesheet:{path}");
         file.insert_node(crate::schema::Node {
-            id: id.clone(),
-            label: id.clone(),
+            id: id.clone().into(),
+            label: id.clone().into(),
             file_type: crate::schema::FileType::Concept,
             node_type: Some("external".to_owned()),
             external: true,
@@ -224,12 +224,12 @@ fn import_edge(
     type_only: bool,
 ) -> Edge {
     Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: relation.to_owned(),
+        source: source.to_owned().into(),
+        target: target.to_owned().into(),
+        relation: relation.to_owned().into(),
         context: Some(context.to_owned()),
         type_only,
-        source_file: path.to_owned(),
+        source_file: path.to_owned().into(),
         source_location: Some(format!("L{line}")),
         weight: Some(1.0),
         ..Edge::default()

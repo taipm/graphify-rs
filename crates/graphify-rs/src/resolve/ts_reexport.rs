@@ -12,20 +12,20 @@ pub(super) fn emit_local_reexports(root: &Path, corpus: &mut FileExtraction) {
     let nodes: std::collections::HashMap<&str, &crate::schema::Node> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.as_str(), node))
+        .map(|node| (node.id.as_ref(), node))
         .collect();
     let file_nodes: std::collections::HashMap<&str, &str> = corpus
         .nodes
         .iter()
-        .filter(|node| node.label == file_name(&node.source_file))
-        .map(|node| (node.source_file.as_str(), node.id.as_str()))
+        .filter(|node| node.label == file_name(&node.source_file).into())
+        .map(|node| (node.source_file.as_ref(), node.id.as_ref()))
         .collect();
     let mut imports_by_file: std::collections::HashMap<&str, Vec<&crate::schema::Edge>> =
         std::collections::HashMap::new();
     for edge in &corpus.edges {
-        if edge.relation == "imports" {
+        if edge.relation == "imports".into() {
             imports_by_file
-                .entry(edge.source_file.as_str())
+                .entry(edge.source_file.as_ref())
                 .or_default()
                 .push(edge);
         }
@@ -49,11 +49,11 @@ pub(super) fn emit_local_reexports(root: &Path, corpus: &mut FileExtraction) {
                         imported_module(&nodes, &file_nodes, &imports_by_file, path, &name)
                     {
                         extra.push(Edge {
-                            source: file_id.clone(),
-                            target,
-                            relation: "re_exports".to_owned(),
+                            source: file_id.clone().into(),
+                            target: target.into(),
+                            relation: "re_exports".to_owned().into(),
                             context: Some("export".to_owned()),
-                            source_file: path.clone(),
+                            source_file: path.clone().into(),
                             source_location: Some(format!("L{}", crate::syntax::line(node))),
                             weight: Some(1.0),
                             ..Edge::default()
@@ -117,11 +117,11 @@ fn imported_module(
 ) -> Option<String> {
     let symbol = imports_by_file.get(path)?.iter().find(|edge| {
         nodes
-            .get(edge.target.as_str())
+            .get(edge.target.as_ref())
             .is_some_and(|node| node.label.trim_end_matches("()") == name)
     })?;
-    let source_file = &nodes.get(symbol.target.as_str())?.source_file;
+    let source_file = &nodes.get(symbol.target.as_ref())?.source_file;
     file_nodes
-        .get(source_file.as_str())
+        .get(source_file.as_ref())
         .map(|id| (*id).to_owned())
 }

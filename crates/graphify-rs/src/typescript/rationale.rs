@@ -29,7 +29,7 @@ pub fn extract(
 ) {
     let stem = file_stem(path);
     let mut seen: std::collections::HashSet<String> =
-        nodes.iter().map(|node| node.id.clone()).collect();
+        nodes.iter().map(|node| node.id.to_string()).collect();
     let mut seen_docs = std::collections::HashSet::new();
     for (index, line) in source.lines().enumerate() {
         let stripped = line.trim();
@@ -46,19 +46,19 @@ pub fn extract(
                 };
                 if seen.insert(id.clone()) {
                     nodes.push(Node {
-                        id: id.clone(),
-                        label: label.clone(),
+                        id: id.clone().into(),
+                        label: label.clone().into(),
                         file_type: FileType::Concept,
-                        source_file: path.to_owned(),
+                        source_file: path.to_owned().into(),
                         source_location: Some(format!("L{}", index + 1)),
                         ..Node::default()
                     });
                 }
                 edges.push(Edge {
-                    source: file_id.to_owned(),
-                    target: id,
-                    relation: "cites".to_owned(),
-                    source_file: path.to_owned(),
+                    source: file_id.to_owned().into(),
+                    target: id.into(),
+                    relation: "cites".to_owned().into(),
+                    source_file: path.to_owned().into(),
                     source_location: Some(format!("L{}", index + 1)),
                     weight: Some(1.0),
                     ..Edge::default()
@@ -76,19 +76,19 @@ pub fn extract(
         let id = make_id(&[&stem, "rationale", &(index + 1).to_string()]);
         if seen.insert(id.clone()) {
             nodes.push(Node {
-                id: id.clone(),
-                label,
+                id: id.clone().into(),
+                label: label.into(),
                 file_type: FileType::Rationale,
-                source_file: path.to_owned(),
+                source_file: path.to_owned().into(),
                 source_location: Some(format!("L{}", index + 1)),
                 ..Node::default()
             });
         }
         edges.push(Edge {
-            source: id,
-            target: file_id.to_owned(),
-            relation: "rationale_for".to_owned(),
-            source_file: path.to_owned(),
+            source: id.into(),
+            target: file_id.to_owned().into(),
+            relation: "rationale_for".to_owned().into(),
+            source_file: path.to_owned().into(),
             source_location: Some(format!("L{}", index + 1)),
             weight: Some(1.0),
             ..Edge::default()

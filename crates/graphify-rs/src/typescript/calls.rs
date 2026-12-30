@@ -112,7 +112,7 @@ pub fn extract(file: &Extractor) -> (Vec<Edge>, Vec<RawCall>) {
     let mut edges = Vec::new();
     let mut raw_calls = file.pending.clone();
     for (caller, body) in &file.bodies {
-        walk(file, *body, caller, &mut edges, &mut raw_calls);
+        walk(file, *body, caller, true, &mut edges, &mut raw_calls);
     }
     (edges, raw_calls)
 }
@@ -121,6 +121,7 @@ fn walk(
     file: &Extractor,
     node: Node,
     caller: &str,
+    refs: bool,
     edges: &mut Vec<Edge>,
     raw_calls: &mut Vec<RawCall>,
 ) {
@@ -145,30 +146,39 @@ fn walk(
             node.kind(),
             "arrow_function" | "function_expression" | "function" | "generator_function"
         );
-        if tracked || node.kind() == "method_definition" {
+        if tracked {
             return;
         }
-        if !closure && !nested_declaration {
+        if !closure && !nested_declaration && node.kind() != "method_definition" {
             return;
         }
     }
     match node.kind() {
-        "call_expression" | "new_expression" => call(file, node, caller, edges, raw_calls),
+        "call_expression" | "new_expression" => call(file, node, caller, refs, edges, raw_calls),
         "jsx_opening_element" | "jsx_self_closing_element" => {
             jsx(file, node, caller, edges, raw_calls);
         }
-        "object" | "array" => collection(file, node, caller, raw_calls),
+        "object" | "array" if refs => collection(file, node, caller, raw_calls),
         _ => {}
     }
+    let child_refs = refs && node.kind() != "method_definition";
     for child in children(node) {
-        walk(file, child, caller, edges, raw_calls);
+        walk(file, child, caller, child_refs, edges, raw_calls);
     }
+}
+
+fn mark_method(mut call: RawCall, refs: bool) -> RawCall {
+    if !refs {
+        call.context = Some("method".to_owned());
+    }
+    call
 }
 
 fn call(
     file: &Extractor,
     node: Node,
     caller: &str,
+    refs: bool,
     edges: &mut Vec<Edge>,
     raw_calls: &mut Vec<RawCall>,
 ) {
@@ -221,7 +231,10 @@ fn call(
                 || (imported && node.kind() == "call_expression")
                 || (imported && node.kind() == "new_expression")
             {
-                raw_calls.push(raw(caller, callee, file.path, line, false, None, None));
+                raw_calls.push(mark_method(
+                    raw(caller, callee, file.path, line, false, None, None),
+                    refs,
+                ));
             }
         }
         "member_expression" => {
@@ -243,44 +256,53 @@ fn call(
                     ));
                     return;
                 }
-                raw_calls.push(raw(
-                    caller,
-                    callee,
-                    file.path,
-                    line,
-                    true,
-                    Some("this"),
-                    owner_class(file, caller),
+                raw_calls.push(mark_method(
+                    raw(
+                        caller,
+                        callee,
+                        file.path,
+                        line,
+                        true,
+                        Some("this"),
+                        owner_class(file, caller),
+                    ),
+                    refs,
                 ));
                 return;
             }
             if object.is_some_and(|object| object.kind() == "super") {
-                raw_calls.push(raw(
-                    caller,
-                    callee,
-                    file.path,
-                    line,
-                    true,
-                    Some("super"),
-                    owner_class(file, caller),
+                raw_calls.push(mark_method(
+                    raw(
+                        caller,
+                        callee,
+                        file.path,
+                        line,
+                        true,
+                        Some("super"),
+                        owner_class(file, caller),
+                    ),
+                    refs,
                 ));
                 return;
             }
             let receiver = object.and_then(|object| member_receiver(object, file.source));
             let receiver_type = object.and_then(|object| constructed_type(object, file.source));
-            raw_calls.push(raw(
-                caller,
-                callee,
-                file.path,
-                line,
-                true,
-                receiver.as_deref(),
-                receiver_type.as_deref(),
+            raw_calls.push(mark_method(
+                raw(
+                    caller,
+                    callee,
+                    file.path,
+                    line,
+                    true,
+                    receiver.as_deref(),
+                    receiver_type.as_deref(),
+                ),
+                refs,
             ));
         }
         _ => {}
     }
-    if let Some(args) = node.child_by_field_name("arguments") {
+    if refs && let Some(args) = node.child_by_field_name("arguments") {
         for arg in named_children(args) {
             if arg.kind() != "identifier" {
                 continue;
@@ -322,11 +344,11 @@ fn indirect(
         return;
     }
     raw_calls.push(RawCall {
-        caller_nid: caller.to_owned(),
-        callee: name.to_owned(),
+        caller_nid: caller.to_owned().into(),
+        callee: name.to_owned().into(),
         indirect: true,
         context: Some(context.to_owned()),
-        source_file: file.path.to_owned(),
+        source_file: file.path.to_owned().into(),
         source_location: Some(format!("L{}", crate::syntax::line(ident))),
         ..RawCall::default()
     });
