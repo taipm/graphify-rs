@@ -1,0 +1,174 @@
+{
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "nodes": [
+    {
+      "id": "src_app",
+      "label": "app.blood",
+      "file_type": "code",
+      "source_file": "src/app.blood",
+      "source_location": "L1",
+      "_origin": "ast"
+    },
+    {
+      "id": "src_app_run",
+      "label": "run()",
+      "file_type": "code",
+      "source_file": "src/app.blood",
+      "source_location": "L3",
+      "_origin": "ast"
+    },
+    {
+      "id": "src_app_helper",
+      "label": "helper()",
+      "file_type": "code",
+      "source_file": "src/app.blood",
+      "source_location": "L9",
+      "_origin": "ast"
+    },
+    {
+      "id": "src_util",
+      "label": "util.blood",
+      "file_type": "code",
+      "source_file": "src/util.blood",
+      "source_location": "L1",
+      "_origin": "ast"
+    },
+    {
+      "id": "src_util_counter",
+      "label": "Counter",
+      "file_type": "code",
+      "source_file": "src/util.blood",
+      "source_location": "L1",
+      "_origin": "ast"
+    },
+    {
+      "id": "src_util_normalize",
+      "label": "normalize()",
+      "file_type": "code",
+      "source_file": "src/util.blood",
+      "source_location": "L5",
+      "_origin": "ast"
+    },
+    {
+      "id": "src_util_bump",
+      "label": "bump()",
+      "file_type": "code",
+      "source_file": "src/util.blood",
+      "source_location": "L9",
+      "_origin": "ast"
+    }
+  ],
+  "links": [
+    {
+      "source": "src_app",
+      "target": "src_app_run",
+      "relation": "contains",
+      "confidence": "EXTRACTED",
+      "source_file": "src/app.blood",
+      "source_location": "L3",
+      "weight": 1.0,
+      "_origin": "ast"
+    },
+    {
+      "source": "src_app",
+      "target": "src_app_helper",
+      "relation": "contains",
+      "confidence": "EXTRACTED",
+      "source_file": "src/app.blood",
+      "source_location": "L9",
+      "weight": 1.0,
+      "_origin": "ast"
+    },
+    {
+      "source": "src_app_run",
+      "target": "src_app_helper",
+      "relation": "calls",
+      "confidence": "EXTRACTED",
+      "source_file": "src/app.blood",
+      "source_location": "L6",
+      "weight": 1.0,
+      "context": "call",
+      "_origin": "ast"
+    },
+    {
+      "source": "src_util",
+      "target": "src_util_counter",
+      "relation": "contains",
+      "confidence": "EXTRACTED",
+      "source_file": "src/util.blood",
+      "source_location": "L1",
+      "weight": 1.0,
+      "_origin": "ast"
+    },
+    {
+      "source": "src_util",
+      "target": "src_util_normalize",
+      "relation": "contains",
+      "confidence": "EXTRACTED",
+      "source_file": "src/util.blood",
+      "source_location": "L5",
+      "weight": 1.0,
+      "_origin": "ast"
+    },
+    {
+      "source": "src_util",
+      "target": "src_util_bump",
+      "relation": "contains",
+      "confidence": "EXTRACTED",
+      "source_file": "src/util.blood",
+      "source_location": "L9",
+      "weight": 1.0,
+      "_origin": "ast"
+    },
+    {
+      "source": "src_util_bump",
+      "target": "src_util_normalize",
+      "relation": "calls",
+      "confidence": "EXTRACTED",
+      "source_file": "src/util.blood",
+      "source_location": "L10",
+      "weight": 1.0,
+      "context": "call",
+      "_origin": "ast"
+    },
+    {
+      "source": "src_util_bump",
+      "target": "src_util_counter",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "source_file": "src/util.blood",
+      "source_location": "L9",
+      "weight": 1.0,
+      "context": "signature_type",
+      "_origin": "ast"
+    },
+    {
+      "source": "src_app_run",
+      "target": "src_util_bump",
+      "relation": "calls",
+      "context": "call",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "source_file": "src/app.blood",
+      "source_location": "L5",
+      "weight": 1.0,
+      "_origin": "ast"
+    },
+    {
+      "source": "src_app_helper",
+      "target": "src_util_normalize",
+      "relation": "calls",
+      "context": "call",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "source_file": "src/app.blood",
+      "source_location": "L10",
+      "weight": 1.0,
+      "_origin": "ast"
+    }
+  ],
+  "hyperedges": [],
+  "directed": false,
+  "multigraph": false
+}

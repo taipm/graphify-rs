@@ -1,0 +1,11 @@
+pub struct Counter {
+    value: i64,
+}
+
+pub fn normalize(v: i64) -> i64 {
+    v % 100
+}
+
+pub fn bump(c: Counter) -> i64 {
+    normalize(c.value + 1)
+}

@@ -1,0 +1,198 @@
+{
+  "directed": false,
+  "multigraph": false,
+  "graph": {
+    "schema_version": 1,
+    "graphify_version": "0.9.137"
+  },
+  "nodes": [
+    {
+      "id": "src_app",
+      "label": "app.blood",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "app.blood",
+      "source_file": "src/app.blood",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_app_helper",
+      "label": "helper()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "helper()",
+      "source_file": "src/app.blood",
+      "source_location": "L9"
+    },
+    {
+      "id": "src_app_run",
+      "label": "run()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "run()",
+      "source_file": "src/app.blood",
+      "source_location": "L3"
+    },
+    {
+      "id": "src_util",
+      "label": "util.blood",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "util.blood",
+      "source_file": "src/util.blood",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_util_bump",
+      "label": "bump()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "bump()",
+      "source_file": "src/util.blood",
+      "source_location": "L9"
+    },
+    {
+      "id": "src_util_counter",
+      "label": "Counter",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "counter",
+      "source_file": "src/util.blood",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_util_normalize",
+      "label": "normalize()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "normalize()",
+      "source_file": "src/util.blood",
+      "source_location": "L5"
+    }
+  ],
+  "links": [
+    {
+      "source": "src_app_run",
+      "target": "src_app_helper",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "src/app.blood",
+      "source_location": "L6",
+      "weight": 1.0
+    },
+    {
+      "source": "src_util_bump",
+      "target": "src_util_normalize",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "src/util.blood",
+      "source_location": "L10",
+      "weight": 1.0
+    },
+    {
+      "source": "src_util_bump",
+      "target": "src_util_counter",
+      "relation": "references",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "signature_type",
+      "source_file": "src/util.blood",
+      "source_location": "L9",
+      "weight": 1.0
+    },
+    {
+      "source": "src_app",
+      "target": "src_app_run",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/app.blood",
+      "source_location": "L3",
+      "weight": 1.0
+    },
+    {
+      "source": "src_app",
+      "target": "src_app_helper",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/app.blood",
+      "source_location": "L9",
+      "weight": 1.0
+    },
+    {
+      "source": "src_util",
+      "target": "src_util_counter",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/util.blood",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_util",
+      "target": "src_util_normalize",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/util.blood",
+      "source_location": "L5",
+      "weight": 1.0
+    },
+    {
+      "source": "src_util",
+      "target": "src_util_bump",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/util.blood",
+      "source_location": "L9",
+      "weight": 1.0
+    },
+    {
+      "source": "src_app_helper",
+      "target": "src_util_normalize",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "source_file": "src/app.blood",
+      "source_location": "L10",
+      "weight": 1.0
+    },
+    {
+      "source": "src_app_run",
+      "target": "src_util_bump",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "source_file": "src/app.blood",
+      "source_location": "L5",
+      "weight": 1.0
+    }
+  ],
+  "hyperedges": []
+}

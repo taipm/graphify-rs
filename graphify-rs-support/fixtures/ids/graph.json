@@ -1,0 +1,414 @@
+{
+  "directed": false,
+  "multigraph": false,
+  "graph": {
+    "schema_version": 1,
+    "graphify_version": "0.9.137"
+  },
+  "nodes": [
+    {
+      "id": "src_collide_foo",
+      "label": "Foo",
+      "_origin": "ast",
+      "_rust_declaration_count": 1,
+      "community": null,
+      "file_type": "code",
+      "norm_label": "foo",
+      "source_file": "src/collide.rs",
+      "source_location": "L8"
+    },
+    {
+      "id": "src_collide_ignore",
+      "label": "Ignore",
+      "_origin": "ast",
+      "_rust_declaration_count": 1,
+      "community": null,
+      "file_type": "code",
+      "norm_label": "ignore",
+      "source_file": "src/collide.rs",
+      "source_location": "L2"
+    },
+    {
+      "id": "src_a",
+      "label": "src/a.rs",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "src/a.rs",
+      "source_file": "src/a.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_a_only_a",
+      "label": "only_a()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "only_a()",
+      "source_file": "src/a.rs",
+      "source_location": "L2"
+    },
+    {
+      "id": "src_a_shared_name",
+      "label": "shared_name()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "shared_name()",
+      "source_file": "src/a.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_collide",
+      "label": "collide.rs",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "collide.rs",
+      "source_file": "src/collide.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_collide_e_58e6b3",
+      "label": "e()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "e()",
+      "source_file": "src/collide.rs",
+      "source_location": "L3"
+    },
+    {
+      "id": "src_collide_e_e0184a",
+      "label": "E()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "e()",
+      "source_file": "src/collide.rs",
+      "source_location": "L4"
+    },
+    {
+      "id": "src_collide_foo_dup_7116ab",
+      "label": ".dup()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": ".dup()",
+      "source_file": "src/collide.rs",
+      "source_location": "L10"
+    },
+    {
+      "id": "src_collide_foo_dup_8c7383",
+      "label": ".Dup()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": ".dup()",
+      "source_file": "src/collide.rs",
+      "source_location": "L11"
+    },
+    {
+      "id": "src_collide_ignore_8ccbde",
+      "label": "ignore()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "ignore()",
+      "source_file": "src/collide.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_collide_save_13a4a1",
+      "label": "save()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "save()",
+      "source_file": "src/collide.rs",
+      "source_location": "L6"
+    },
+    {
+      "id": "src_collide_save_3be908",
+      "label": "_save()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "_save()",
+      "source_file": "src/collide.rs",
+      "source_location": "L5"
+    },
+    {
+      "id": "src_i_slem",
+      "label": "İslem.rs",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "islem.rs",
+      "source_file": "src/İslem.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_i_slem_f",
+      "label": "f()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "f()",
+      "source_file": "src/İslem.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_lib",
+      "label": "lib.rs",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "lib.rs",
+      "source_file": "src/lib.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_sub_a",
+      "label": "sub/a.rs",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "sub/a.rs",
+      "source_file": "src/sub/a.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_sub_a_shared_name",
+      "label": "shared_name()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "shared_name()",
+      "source_file": "src/sub/a.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_uni",
+      "label": "uni.rs",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "uni.rs",
+      "source_file": "src/uni.rs",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_uni_main",
+      "label": "main()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "main()",
+      "source_file": "src/uni.rs",
+      "source_location": "L2"
+    },
+    {
+      "id": "src_uni_strasse",
+      "label": "Straße()",
+      "_origin": "ast",
+      "community": null,
+      "file_type": "code",
+      "norm_label": "straße()",
+      "source_file": "src/uni.rs",
+      "source_location": "L1"
+    }
+  ],
+  "links": [
+    {
+      "source": "src_a_only_a",
+      "target": "src_a_shared_name",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "src/a.rs",
+      "source_location": "L2",
+      "weight": 1.0
+    },
+    {
+      "source": "src_uni_main",
+      "target": "src_uni_strasse",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "src/uni.rs",
+      "source_location": "L2",
+      "weight": 1.0
+    },
+    {
+      "source": "src_a",
+      "target": "src_a_shared_name",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/a.rs",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_a",
+      "target": "src_a_only_a",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/a.rs",
+      "source_location": "L2",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide",
+      "target": "src_collide_ignore_8ccbde",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide",
+      "target": "src_collide_ignore",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L2",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide",
+      "target": "src_collide_e_58e6b3",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L3",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide",
+      "target": "src_collide_e_e0184a",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L4",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide",
+      "target": "src_collide_save_3be908",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L5",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide",
+      "target": "src_collide_save_13a4a1",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L6",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide",
+      "target": "src_collide_foo",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L8",
+      "weight": 1.0
+    },
+    {
+      "source": "src_i_slem",
+      "target": "src_i_slem_f",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/İslem.rs",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_sub_a",
+      "target": "src_sub_a_shared_name",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/sub/a.rs",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_uni",
+      "target": "src_uni_strasse",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/uni.rs",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_uni",
+      "target": "src_uni_main",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/uni.rs",
+      "source_location": "L2",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide_foo",
+      "target": "src_collide_foo_dup_7116ab",
+      "relation": "method",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L10",
+      "weight": 1.0
+    },
+    {
+      "source": "src_collide_foo",
+      "target": "src_collide_foo_dup_8c7383",
+      "relation": "method",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/collide.rs",
+      "source_location": "L11",
+      "weight": 1.0
+    }
+  ],
+  "hyperedges": []
+}

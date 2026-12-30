@@ -1,0 +1,11 @@
+use util.{bump, normalize, Counter}
+
+pub fn run() -> i64 {
+    let c = Counter { value: 0 }
+    let v = bump(c)
+    helper(v)
+}
+
+fn helper(v: i64) -> i64 {
+    normalize(v) + 1
+}
