@@ -9,6 +9,7 @@ mod nested;
 pub(crate) mod paths;
 mod props;
 mod rationale;
+mod receivers;
 mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -41,7 +42,8 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     let mut extractor = Extractor::new(root, path, source);
     extractor.walk(tree.root_node(), None);
     calls::track_module_closures(tree.root_node(), &mut extractor);
-    let (call_edges, raw_calls) = calls::extract(&extractor);
+    let (call_edges, mut raw_calls) = calls::extract(&extractor);
+    receivers::annotate(tree.root_node(), source, &mut raw_calls);
     let file_id = extractor.file_id.clone();
     let Extractor {
         mut nodes,
@@ -51,7 +53,15 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     edges.extend(call_edges);
     types::extract(tree.root_node(), source, path, &nodes, &mut edges);
     rationale::extract(path, source, &file_id, &mut nodes, &mut edges);
-    module_indirect(tree.root_node(), source, path, &file_id, &nodes, &mut edges);
+    module_indirect(
+        tree.root_node(),
+        source,
+        path,
+        &file_id,
+        &nodes,
+        &mut edges,
+        &mut raw_calls,
+    );
     Ok(FileExtraction {
         nodes,
         edges,
@@ -67,6 +77,7 @@ fn module_indirect(
     file_id: &str,
     nodes: &[schema::Node],
     edges: &mut Vec<Edge>,
+    raw_calls: &mut Vec<RawCall>,
 ) {
     let locals: std::collections::HashMap<&str, &str> = nodes
         .iter()
@@ -90,20 +101,32 @@ fn module_indirect(
                     };
                 if let Some(ident) = ident
                     && matches!(ident.kind(), "identifier" | "shorthand_property_identifier")
-                    && let Some(target) = locals.get(crate::syntax::text(ident, source))
                 {
-                    edges.push(Edge {
-                        source: file_id.to_owned(),
-                        target: (*target).to_owned(),
-                        relation: "indirect_call".to_owned(),
-                        context: Some("collection".to_owned()),
-                        confidence: crate::schema::Confidence::Inferred,
-                        confidence_score: Some(0.85),
-                        source_file: path.to_owned(),
-                        source_location: Some(format!("L{}", crate::syntax::line(ident))),
-                        weight: Some(1.0),
-                        ..Edge::default()
-                    });
+                    let name = crate::syntax::text(ident, source);
+                    if let Some(target) = locals.get(name) {
+                        edges.push(Edge {
+                            source: file_id.to_owned(),
+                            target: (*target).to_owned(),
+                            relation: "indirect_call".to_owned(),
+                            context: Some("collection".to_owned()),
+                            confidence: crate::schema::Confidence::Inferred,
+                            confidence_score: Some(0.85),
+                            source_file: path.to_owned(),
+                            source_location: Some(format!("L{}", crate::syntax::line(ident))),
+                            weight: Some(1.0),
+                            ..Edge::default()
+                        });
+                    } else {
+                        raw_calls.push(RawCall {
+                            caller_nid: file_id.to_owned(),
+                            callee: name.to_owned(),
+                            indirect: true,
+                            context: Some("collection".to_owned()),
+                            source_file: path.to_owned(),
+                            source_location: Some(format!("L{}", crate::syntax::line(ident))),
+                            ..RawCall::default()
+                        });
+                    }
                 }
             }
         }

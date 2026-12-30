@@ -51,8 +51,12 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
             extra.push(member_edge(&call, &target, Confidence::Extracted));
             continue;
         }
-        if let Some(target) = unique_method(corpus, &methods, &call) {
-            extra.push(member_edge(&call, &target, Confidence::Inferred));
+        if typed_scope(corpus, &call)
+            && let Some(type_name) = call.receiver_type.as_deref()
+            && let Some(type_id) = visible_type(corpus, &call.source_file, type_name)
+            && let Some(target) = methods.get(&(type_id, call.callee.clone()))
+        {
+            extra.push(member_edge(&call, target, Confidence::Inferred));
         }
     }
     corpus.edges.extend(extra);
@@ -129,31 +133,46 @@ fn unique_class(corpus: &FileExtraction, name: &str) -> Option<String> {
     }
 }
 
-fn unique_method(
-    corpus: &FileExtraction,
-    methods: &HashMap<(String, String), String>,
-    call: &crate::schema::RawCall,
-) -> Option<String> {
-    let matches: Vec<&String> = methods
+fn typed_scope(corpus: &FileExtraction, call: &crate::schema::RawCall) -> bool {
+    if corpus
+        .edges
         .iter()
-        .filter(|((_, name), target)| {
-            name == &call.callee
-                && corpus.nodes.iter().any(|node| {
-                    node.id == **target
-                        && (node.source_file == call.source_file
-                            || imported(corpus, &call.source_file, &node.source_file)
-                            || imported_symbol(corpus, &call.source_file, target))
-                })
+        .any(|edge| edge.relation == "method" && edge.target == call.caller_nid)
+    {
+        return true;
+    }
+    corpus.edges.iter().any(|edge| {
+        edge.relation == "contains"
+            && edge.target == call.caller_nid
+            && corpus.nodes.iter().any(|node| {
+                node.id == edge.source
+                    && node.source_file == call.source_file
+                    && node.label == file_label(&node.source_file)
+            })
+    })
+}
+
+fn visible_type(corpus: &FileExtraction, path: &str, name: &str) -> Option<String> {
+    let matches: Vec<&str> = corpus
+        .nodes
+        .iter()
+        .filter(|node| {
+            node.label == name
+                && node.callable_class
+                && is_js_ts(&node.source_file)
+                && (node.source_file == path
+                    || imported_symbol(corpus, path, &node.id)
+                    || imported_file(corpus, path, &node.source_file))
         })
-        .map(|(_, target)| target)
+        .map(|node| node.id.as_str())
         .collect();
     match matches.as_slice() {
-        [target] => Some((*target).clone()),
+        [id] => Some((*id).to_owned()),
         _ => None,
     }
 }
 
-fn imported(corpus: &FileExtraction, from: &str, to: &str) -> bool {
+fn imported_file(corpus: &FileExtraction, from: &str, to: &str) -> bool {
     corpus.edges.iter().any(|edge| {
         edge.source_file == from
             && (edge.relation == "imports_from" || edge.relation == "imports")

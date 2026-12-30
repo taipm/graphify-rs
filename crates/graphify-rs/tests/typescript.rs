@@ -29,10 +29,18 @@ struct Corpus(PathBuf);
 
 impl Corpus {
     fn fixture() -> Self {
-        let root = env::temp_dir().join(format!("graphify-rs-ts-{}", process::id()));
+        Self::named("typescript", "graphify-rs-ts")
+    }
+
+    fn named(folder: &str, prefix: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nonce = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = env::temp_dir().join(format!("{prefix}-{folder}-{}-{nonce}", process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typescript");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(folder);
         copy_tree(&fixture, &root);
         Self(root)
     }
@@ -91,6 +99,24 @@ fn golden() -> Value {
     serde_json::from_str(include_str!("fixtures/typescript/graph.golden.json")).unwrap()
 }
 
+fn inferred_golden() -> Value {
+    serde_json::from_str(include_str!(
+        "fixtures/typescript_inferred/graph.golden.json"
+    ))
+    .unwrap()
+}
+
+fn inferred_rows(graph: &Value) -> Value {
+    let links: Vec<Value> = graph["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|edge| edge["confidence"] == "INFERRED")
+        .cloned()
+        .collect();
+    Value::Array(links)
+}
+
 #[test]
 fn fixture_nodes_match_python_graphify() {
     let extracted = Corpus::fixture().extract();
@@ -116,6 +142,17 @@ fn fixture_extracted_edges_match_python_graphify() {
     assert_same_rows(
         &extracted_edges(&graph),
         &extracted_edges(&golden()),
+        &EDGE_FIELDS,
+    );
+}
+
+#[test]
+fn inferred_edges_match_python_graphify() {
+    let extracted = Corpus::named("typescript_inferred", "graphify-rs-ts-inferred").extract();
+    let graph = serde_json::to_value(extracted.graph).unwrap();
+    assert_same_rows(
+        &inferred_rows(&graph),
+        &inferred_rows(&inferred_golden()),
         &EDGE_FIELDS,
     );
 }

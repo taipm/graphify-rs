@@ -21,6 +21,12 @@ pub fn resolve(corpus: &mut FileExtraction) {
             corpus.raw_calls.push(call);
             continue;
         }
+        if call.indirect {
+            if let Some(edge) = resolve_indirect(&call, &by_name, &imports, corpus) {
+                extra.push(edge);
+            }
+            continue;
+        }
         if let Some(edge) = resolve_one(&call, &by_name, &imports, corpus) {
             extra.push(edge);
         }
@@ -85,6 +91,87 @@ fn resolve_one(
             .find(|node| node.source_file == call.source_file)
             .map(|target| call_edge(call, &target.id, Confidence::Extracted)),
     }
+}
+
+fn resolve_indirect(
+    call: &RawCall,
+    by_name: &HashMap<String, Vec<usize>>,
+    imports: &HashSet<(String, String)>,
+    corpus: &FileExtraction,
+) -> Option<Edge> {
+    let methods: HashSet<&str> = corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation == "method")
+        .map(|edge| edge.target.as_str())
+        .collect();
+    let candidates: Vec<&crate::schema::Node> = by_name
+        .get(&call.callee)?
+        .iter()
+        .filter_map(|index| corpus.nodes.get(*index))
+        .filter(|node| {
+            is_js_ts(&node.source_file)
+                && node.callable
+                && !node.callable_class
+                && !methods.contains(node.id.as_str())
+        })
+        .collect();
+    let local: Vec<&crate::schema::Node> = candidates
+        .iter()
+        .copied()
+        .filter(|node| node.source_file == call.source_file)
+        .collect();
+    let target = if crate::builtins::LANGUAGE_GLOBALS.contains(&call.callee.as_str()) {
+        match local.as_slice() {
+            [target] => *target,
+            _ => return None,
+        }
+    } else {
+        pick_indirect(call, &candidates, imports, corpus)?
+    };
+    if target.id == call.caller_nid {
+        return None;
+    }
+    Some(Edge {
+        source: call.caller_nid.clone(),
+        target: target.id.clone(),
+        relation: "indirect_call".to_owned(),
+        context: call.context.clone(),
+        confidence: Confidence::Inferred,
+        confidence_score: Some(0.85),
+        source_file: call.source_file.clone(),
+        source_location: call.source_location.clone(),
+        weight: Some(1.0),
+        ..Edge::default()
+    })
+}
+
+fn pick_indirect<'a>(
+    call: &RawCall,
+    candidates: &[&'a crate::schema::Node],
+    imports: &HashSet<(String, String)>,
+    corpus: &FileExtraction,
+) -> Option<&'a crate::schema::Node> {
+    if let [target] = candidates {
+        return Some(*target);
+    }
+    let symbol: Vec<&crate::schema::Node> = candidates
+        .iter()
+        .copied()
+        .filter(|node| imports.contains(&(call.source_file.clone(), node.id.clone())))
+        .collect();
+    if let [target] = symbol.as_slice() {
+        return Some(*target);
+    }
+    let module: Vec<&crate::schema::Node> = candidates
+        .iter()
+        .copied()
+        .filter(|node| file_imported(corpus, &call.source_file, &node.source_file))
+        .collect();
+    if let [target] = module.as_slice() {
+        return Some(*target);
+    }
+    crate::resolve::proximity::closest(candidates, &call.source_file)
 }
 
 fn constructor_id<'a>(corpus: &'a FileExtraction, class_id: &str) -> Option<&'a str> {

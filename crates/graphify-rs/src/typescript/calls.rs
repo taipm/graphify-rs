@@ -9,6 +9,20 @@ use crate::typescript::Extractor;
 
 pub fn track_module_closures<'t>(root: Node<'t>, file: &mut Extractor<'t>) {
     for statement in crate::syntax::children(root) {
+        let declaration = if statement.kind() == "export_statement" {
+            statement
+                .child_by_field_name("declaration")
+                .unwrap_or(statement)
+        } else {
+            statement
+        };
+        if matches!(
+            declaration.kind(),
+            "lexical_declaration" | "variable_declaration"
+        ) {
+            track_const_closures(declaration, file);
+            continue;
+        }
         if statement.kind() != "expression_statement" {
             continue;
         }
@@ -26,6 +40,71 @@ pub fn track_module_closures<'t>(root: Node<'t>, file: &mut Extractor<'t>) {
             }
             true
         });
+    }
+}
+
+fn track_const_closures<'t>(declaration: Node<'t>, file: &mut Extractor<'t>) {
+    for child in crate::syntax::children(declaration) {
+        if child.kind() != "variable_declarator" {
+            continue;
+        }
+        let Some(name_node) = child.child_by_field_name("name") else {
+            continue;
+        };
+        if name_node.kind() != "identifier" {
+            continue;
+        }
+        let Some(value) = child.child_by_field_name("value").map(unwrap_value) else {
+            continue;
+        };
+        if !matches!(value.kind(), "call_expression" | "new_expression") {
+            continue;
+        }
+        let caller = binding_id(file, text(name_node, file.source));
+        let mut closures = Vec::new();
+        topmost_closures(value, &mut closures);
+        for closure in closures {
+            if let Some(body) = closure.child_by_field_name("body")
+                && !file.bodies.iter().any(|(_, owned)| owned.id() == body.id())
+            {
+                file.bodies.push((caller.clone(), body));
+            }
+        }
+    }
+}
+
+fn binding_id(file: &Extractor<'_>, name: &str) -> String {
+    if let Some(id) = file.free.get(name) {
+        return id.clone();
+    }
+    let written = crate::ids::make_id(&[&file.stem, name]);
+    if file.seen.contains(&written) {
+        written
+    } else {
+        file.file_id.clone()
+    }
+}
+
+fn unwrap_value(mut node: Node<'_>) -> Node<'_> {
+    while matches!(node.kind(), "as_expression" | "satisfies_expression") {
+        let Some(inner) = named_children(node).into_iter().next() else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+fn topmost_closures<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
+    for child in crate::syntax::children(node) {
+        if matches!(
+            child.kind(),
+            "arrow_function" | "function_expression" | "function" | "generator_function"
+        ) {
+            out.push(child);
+        } else {
+            topmost_closures(child, out);
+        }
     }
 }
 
@@ -65,6 +144,7 @@ fn walk(
         "jsx_opening_element" | "jsx_self_closing_element" => {
             jsx(file, node, caller, edges, raw_calls);
         }
+        "object" | "array" => collection(file, node, caller, raw_calls),
         _ => {}
     }
     for child in children(node) {
@@ -161,30 +241,137 @@ fn call(
             if arg.kind() != "identifier" {
                 continue;
             }
-            let name = text(arg, file.source);
-            let target = file.nodes.iter().find_map(|node| {
-                (node.source_file == file.path
-                    && node.label == format!("{name}()")
-                    && node.callable)
-                    .then(|| node.id.clone())
-            });
-            if let Some(target) = target {
-                edges.push(Edge {
-                    source: caller.to_owned(),
-                    target: target.clone(),
-                    relation: "indirect_call".to_owned(),
-                    context: Some("argument".to_owned()),
-                    confidence: Confidence::Inferred,
-                    confidence_score: Some(0.85),
-                    source_file: file.path.to_owned(),
-                    source_location: Some(format!("L{}", crate::syntax::line(arg))),
-                    weight: Some(1.0),
-                    ..Edge::default()
-                });
-            }
+            indirect(file, arg, caller, "argument", raw_calls);
         }
     }
     let _ = named_children;
+}
+
+fn collection(file: &Extractor, node: Node, caller: &str, raw_calls: &mut Vec<RawCall>) {
+    for child in named_children(node) {
+        let ident = if (node.kind() == "array" && child.kind() == "identifier")
+            || child.kind() == "shorthand_property_identifier"
+        {
+            Some(child)
+        } else if child.kind() == "pair" {
+            child
+                .child_by_field_name("value")
+                .filter(|value| value.kind() == "identifier")
+        } else {
+            None
+        };
+        if let Some(ident) = ident {
+            indirect(file, ident, caller, "collection", raw_calls);
+        }
+    }
+}
+
+fn indirect(
+    file: &Extractor,
+    ident: Node,
+    caller: &str,
+    context: &str,
+    raw_calls: &mut Vec<RawCall>,
+) {
+    let name = text(ident, file.source);
+    if shadowed(ident, name, file.source) {
+        return;
+    }
+    raw_calls.push(RawCall {
+        caller_nid: caller.to_owned(),
+        callee: name.to_owned(),
+        indirect: true,
+        context: Some(context.to_owned()),
+        source_file: file.path.to_owned(),
+        source_location: Some(format!("L{}", crate::syntax::line(ident))),
+        ..RawCall::default()
+    });
+}
+
+fn shadowed(node: Node, name: &str, source: &str) -> bool {
+    let mut current = node.parent();
+    while let Some(scope) = current {
+        if matches!(
+            scope.kind(),
+            "function_declaration"
+                | "generator_function_declaration"
+                | "method_definition"
+                | "arrow_function"
+                | "function_expression"
+                | "function"
+                | "generator_function"
+        ) && binds(scope, name, source)
+        {
+            return true;
+        }
+        current = scope.parent();
+    }
+    false
+}
+
+fn binds(scope: Node, name: &str, source: &str) -> bool {
+    if let Some(params) = scope.child_by_field_name("parameters")
+        && named_children(params).into_iter().any(|param| {
+            let pattern = param.child_by_field_name("pattern").unwrap_or(param);
+            pattern_binds(pattern, name, source)
+        })
+    {
+        return true;
+    }
+    if scope.kind() == "arrow_function"
+        && scope
+            .child_by_field_name("parameter")
+            .is_some_and(|param| text(param, source) == name)
+    {
+        return true;
+    }
+    let Some(body) = scope.child_by_field_name("body") else {
+        return false;
+    };
+    let mut found = false;
+    crate::syntax::walk_below(body, |node| {
+        if matches!(
+            node.kind(),
+            "function_declaration"
+                | "generator_function_declaration"
+                | "method_definition"
+                | "arrow_function"
+                | "function_expression"
+                | "function"
+                | "generator_function"
+        ) {
+            return false;
+        }
+        if node.kind() == "variable_declarator"
+            && node
+                .child_by_field_name("name")
+                .is_some_and(|bound| pattern_binds(bound, name, source))
+        {
+            found = true;
+            return false;
+        }
+        true
+    });
+    found
+}
+
+fn pattern_binds(pattern: Node, name: &str, source: &str) -> bool {
+    if pattern.kind() == "identifier" || pattern.kind() == "shorthand_property_identifier_pattern" {
+        return text(pattern, source) == name;
+    }
+    let mut found = false;
+    crate::syntax::walk_below(pattern, |node| {
+        if matches!(
+            node.kind(),
+            "identifier" | "shorthand_property_identifier_pattern"
+        ) && text(node, source) == name
+        {
+            found = true;
+            return false;
+        }
+        true
+    });
+    found
 }
 
 fn jsx(

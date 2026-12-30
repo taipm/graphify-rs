@@ -1,0 +1,450 @@
+{
+  "directed": false,
+  "multigraph": false,
+  "graph": {
+    "schema_version": 1,
+    "graphify_version": "0.9.137"
+  },
+  "nodes": [
+    {
+      "id": "src_status_parsestatus",
+      "label": "ParseStatus",
+      "_callable": true,
+      "_callable_class": true,
+      "_origin": "ast",
+      "community": 0,
+      "community_name": "build",
+      "file_type": "code",
+      "metadata": {
+        "type_path": "ParseStatus"
+      },
+      "norm_label": "parsestatus",
+      "source_file": "src/status.ts",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_status_label",
+      "label": "label()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 0,
+      "community_name": "build",
+      "file_type": "code",
+      "norm_label": "label()",
+      "source_file": "src/status.ts",
+      "source_location": "L5"
+    },
+    {
+      "id": "src_status_parsestatus_dirty",
+      "label": ".dirty()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 0,
+      "community_name": "build",
+      "file_type": "code",
+      "norm_label": ".dirty()",
+      "source_file": "src/status.ts",
+      "source_location": "L2"
+    },
+    {
+      "id": "src_use_build",
+      "label": "build()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 0,
+      "community_name": "build",
+      "file_type": "code",
+      "norm_label": "build()",
+      "source_file": "src/use.ts",
+      "source_location": "L7"
+    },
+    {
+      "id": "src_use_parse",
+      "label": "parse()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 0,
+      "community_name": "build",
+      "file_type": "code",
+      "norm_label": "parse()",
+      "source_file": "src/use.ts",
+      "source_location": "L3"
+    },
+    {
+      "id": "src_status_collect",
+      "label": "collect()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 1,
+      "community_name": "use.ts",
+      "file_type": "code",
+      "norm_label": "collect()",
+      "source_file": "src/status.ts",
+      "source_location": "L9"
+    },
+    {
+      "id": "src_use_locallabel",
+      "label": "localLabel()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 1,
+      "community_name": "use.ts",
+      "file_type": "code",
+      "norm_label": "locallabel()",
+      "source_file": "src/use.ts",
+      "source_location": "L15"
+    },
+    {
+      "id": "src_use_samefile",
+      "label": "sameFile()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 1,
+      "community_name": "use.ts",
+      "file_type": "code",
+      "norm_label": "samefile()",
+      "source_file": "src/use.ts",
+      "source_location": "L19"
+    },
+    {
+      "id": "src_loose_loose",
+      "label": "loose()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "loose.ts",
+      "file_type": "code",
+      "norm_label": "loose()",
+      "source_file": "src/loose.ts",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_status",
+      "label": "status.ts",
+      "_origin": "ast",
+      "community": 0,
+      "community_name": "build",
+      "file_type": "code",
+      "norm_label": "status.ts",
+      "source_file": "src/status.ts",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_use",
+      "label": "use.ts",
+      "_origin": "ast",
+      "community": 1,
+      "community_name": "use.ts",
+      "file_type": "code",
+      "norm_label": "use.ts",
+      "source_file": "src/use.ts",
+      "source_location": "L1"
+    },
+    {
+      "id": "src_use_localtable",
+      "label": "localTable",
+      "_origin": "ast",
+      "community": 1,
+      "community_name": "use.ts",
+      "file_type": "code",
+      "norm_label": "localtable",
+      "source_file": "src/use.ts",
+      "source_location": "L23"
+    },
+    {
+      "id": "src_use_table",
+      "label": "table",
+      "_origin": "ast",
+      "community": 1,
+      "community_name": "use.ts",
+      "file_type": "code",
+      "norm_label": "table",
+      "source_file": "src/use.ts",
+      "source_location": "L13"
+    },
+    {
+      "id": "src_loose",
+      "label": "loose.ts",
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "loose.ts",
+      "file_type": "code",
+      "norm_label": "loose.ts",
+      "source_file": "src/loose.ts",
+      "source_location": "L1"
+    }
+  ],
+  "links": [
+    {
+      "source": "src_use_build",
+      "target": "src_status_collect",
+      "relation": "calls",
+      "_origin": "ast",
+      "also_seen": [
+        {
+          "confidence": "EXTRACTED",
+          "confidence_score": 1.0,
+          "source_file": "src/use.ts",
+          "source_location": "L10"
+        }
+      ],
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "src/use.ts",
+      "source_location": "L10",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use_samefile",
+      "target": "src_status_collect",
+      "relation": "calls",
+      "_origin": "ast",
+      "also_seen": [
+        {
+          "confidence": "EXTRACTED",
+          "confidence_score": 1.0,
+          "source_file": "src/use.ts",
+          "source_location": "L20"
+        }
+      ],
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "src/use.ts",
+      "source_location": "L20",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use_build",
+      "target": "src_status_parsestatus",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "src/use.ts",
+      "source_location": "L8",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_status_collect",
+      "relation": "imports",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "import",
+      "source_file": "src/use.ts",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_status_parsestatus",
+      "relation": "imports",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "import",
+      "source_file": "src/use.ts",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_status",
+      "relation": "imports_from",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "import",
+      "source_file": "src/use.ts",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_loose",
+      "target": "src_loose_loose",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/loose.ts",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_status",
+      "target": "src_status_parsestatus",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/status.ts",
+      "source_location": "L1",
+      "weight": 1.0
+    },
+    {
+      "source": "src_status",
+      "target": "src_status_label",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/status.ts",
+      "source_location": "L5",
+      "weight": 1.0
+    },
+    {
+      "source": "src_status",
+      "target": "src_status_collect",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/status.ts",
+      "source_location": "L9",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_use_table",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/use.ts",
+      "source_location": "L13",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_use_samefile",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/use.ts",
+      "source_location": "L19",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_use_localtable",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/use.ts",
+      "source_location": "L23",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_use_parse",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/use.ts",
+      "source_location": "L3",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_use_build",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/use.ts",
+      "source_location": "L7",
+      "weight": 1.0
+    },
+    {
+      "source": "src_status_parsestatus",
+      "target": "src_status_parsestatus_dirty",
+      "relation": "method",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "src/status.ts",
+      "source_location": "L2",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use_build",
+      "target": "src_status_label",
+      "relation": "indirect_call",
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "argument",
+      "source_file": "src/use.ts",
+      "source_location": "L10",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use_samefile",
+      "target": "src_use_locallabel",
+      "relation": "indirect_call",
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "argument",
+      "source_file": "src/use.ts",
+      "source_location": "L20",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use_build",
+      "target": "src_status_parsestatus_dirty",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "source_file": "src/use.ts",
+      "source_location": "L9",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use_parse",
+      "target": "src_status_parsestatus_dirty",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "call",
+      "source_file": "src/use.ts",
+      "source_location": "L4",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_status_label",
+      "relation": "indirect_call",
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "collection",
+      "source_file": "src/use.ts",
+      "source_location": "L13",
+      "weight": 1.0
+    },
+    {
+      "source": "src_use",
+      "target": "src_use_locallabel",
+      "relation": "indirect_call",
+      "_origin": "ast",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "context": "collection",
+      "source_file": "src/use.ts",
+      "source_location": "L23",
+      "weight": 1.0
+    }
+  ],
+  "hyperedges": []
+}
