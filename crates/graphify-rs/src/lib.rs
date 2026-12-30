@@ -2,6 +2,7 @@ pub mod blood;
 pub mod build;
 mod builtins;
 pub mod cache;
+pub mod cargo;
 pub mod discover;
 pub mod extract;
 pub mod grammars;
@@ -57,6 +58,7 @@ pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Ex
             extract_cached(root, out_dir, file, &python_scope)
         })
         .collect();
+    let extract_secs = extract_started.elapsed().as_secs_f64();
     crate::resolve::ts_ops::phase("extract", extract_started);
     let mut extractions = Vec::with_capacity(outcomes.len());
     let mut warnings = Vec::new();
@@ -71,11 +73,16 @@ pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Ex
         }
     }
     crate::resolve::ts_parse::enter(generation);
+    let resolve_started = std::time::Instant::now();
+    let resolved = resolve::resolve(root, extractions);
+    let resolve_secs = resolve_started.elapsed().as_secs_f64();
+    crate::resolve::ts_ops::phase("resolve", resolve_started);
     Extracted {
         graph: {
             let started = std::time::Instant::now();
-            let graph = build::build(vec![resolve::resolve(root, extractions)]);
+            let graph = build::build(vec![resolved]);
             crate::resolve::ts_ops::phase("build", started);
+            crate::resolve::ts_ops::totals(extract_secs, resolve_secs);
             graph
         },
         warnings,

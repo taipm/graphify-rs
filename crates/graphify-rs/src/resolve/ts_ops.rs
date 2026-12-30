@@ -48,6 +48,13 @@ pub(crate) fn phase(name: &str, started: Instant) {
     }
 }
 
+pub(crate) fn totals(extract_secs: f64, resolve_secs: f64) {
+    if timing_enabled() {
+        eprintln!("extract {extract_secs:.3}");
+        eprintln!("resolve {resolve_secs:.3}");
+    }
+}
+
 #[cfg(test)]
 fn rebuild_gens() -> MutexGuard<'static, Option<HashMap<u64, u64>>> {
     match REBUILD_GENS.lock() {

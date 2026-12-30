@@ -123,6 +123,7 @@ fn language_name(language: Language) -> &'static str {
         Language::Swift => "swift",
         Language::TypeScript => "typescript",
         Language::Config => "config",
+        Language::Cargo => "cargo",
     }
 }
 

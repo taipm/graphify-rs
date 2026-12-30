@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::blood;
+use crate::cargo;
 use crate::discover::{Language, SourceFile};
 use crate::python;
 use crate::rust;
@@ -39,6 +40,7 @@ pub fn extract_bytes(
             Language::Swift => swift::extract(&file.path, source),
             Language::TypeScript => typescript::extract(root, &file.path, source),
             Language::Config => typescript::extract_config(root, &file.path, source),
+            Language::Cargo => cargo::extract(&file.path, source),
         })
         .map(|mut extraction| {
             extraction.intern_strings();

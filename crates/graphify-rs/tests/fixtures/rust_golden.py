@@ -37,7 +37,15 @@ def main():
         root = Path(scratch).resolve() / "repo"
         shutil.copytree(HERE / "rust", root)
         os.chdir(scratch)
-        files = sorted(root.rglob("*.rs"), key=lambda path: path.relative_to(root).as_posix())
+        files = sorted(
+            (
+                path
+                for path in root.rglob("*")
+                if path.is_file()
+                and (path.suffix == ".rs" or path.name.lower() == "cargo.toml")
+            ),
+            key=lambda path: path.relative_to(root).as_posix(),
+        )
         graph = extract(files, cache_root=Path(scratch), root=root, parallel=False)
     nodes, edges = dedupe_nodes(graph["nodes"]), dedupe_edges(graph["edges"])
     disambiguate_file_labels_in_nodes(nodes)

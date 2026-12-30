@@ -86,6 +86,10 @@ pub struct Node {
     pub source_location: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub node_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ecosystem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     #[serde(skip)]
     pub origin_file: Option<String>,
     #[serde(skip)]
