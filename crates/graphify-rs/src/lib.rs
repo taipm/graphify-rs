@@ -29,9 +29,13 @@ pub struct Extracted {
 }
 
 pub fn extract_graph(root: &Path, files: &[SourceFile]) -> Extracted {
+    extract_graph_in(root, files, &root.join("graphify-out"))
+}
+
+pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Extracted {
     let outcomes: Vec<Result<FileExtraction, String>> = files
         .par_iter()
-        .map(|file| extract_cached(root, file))
+        .map(|file| extract_cached(root, out_dir, file))
         .collect();
     let mut extractions = Vec::with_capacity(outcomes.len());
     let mut warnings = Vec::new();
@@ -47,14 +51,18 @@ pub fn extract_graph(root: &Path, files: &[SourceFile]) -> Extracted {
     }
 }
 
-fn extract_cached(root: &Path, file: &SourceFile) -> Result<FileExtraction, String> {
+fn extract_cached(
+    root: &Path,
+    out_dir: &Path,
+    file: &SourceFile,
+) -> Result<FileExtraction, String> {
     let Ok(bytes) = std::fs::read(root.join(&file.path)) else {
         return extract_file(root, file);
     };
-    if let Some(cached) = cache::load(root, &file.path, &bytes) {
+    if let Some(cached) = cache::load(out_dir, &file.path, file.language, &bytes) {
         return Ok(cached);
     }
     let extraction = extract_file(root, file)?;
-    cache::store(root, &file.path, &bytes, &extraction);
+    cache::store(out_dir, &file.path, file.language, &bytes, &extraction);
     Ok(extraction)
 }

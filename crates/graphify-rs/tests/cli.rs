@@ -23,7 +23,7 @@ fn assert_usage_error(args: &[&str]) {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(!output.status.success(), "args {args:?} succeeded");
     assert!(
-        stderr.contains("usage: graphify-rs extract <dir>"),
+        stderr.contains("usage: graphify-rs <extract|update> <dir>"),
         "args {args:?}: {stderr}"
     );
 }
@@ -54,6 +54,7 @@ fn invalid_arguments_print_usage() {
         &[][..],
         &["extract"],
         &["extract", ".", "extra"],
+        &["update"],
         &["unknown", "."],
     ] {
         assert_usage_error(args);

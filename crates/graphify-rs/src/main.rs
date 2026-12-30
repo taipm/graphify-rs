@@ -3,9 +3,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use graphify_rs::{discover, extract_graph, graph};
+use graphify_rs::{discover, extract_graph_in, graph};
 
-const USAGE: &str = "usage: graphify-rs extract <dir> [--out <output_dir>]";
+const USAGE: &str = "usage: graphify-rs <extract|update> <dir> [--out <output_dir>]";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
@@ -24,7 +24,7 @@ fn run(args: &[OsString]) -> Result<(), String> {
         [command, dir, flag, out] if flag == "--out" => (command, dir, Some(out)),
         _ => return Err(USAGE.to_owned()),
     };
-    if command != "extract" {
+    if command != "extract" && command != "update" {
         return Err(format!("unknown command: {}\n{USAGE}", command.display()));
     }
     let root = Path::new(dir);
@@ -34,7 +34,7 @@ fn run(args: &[OsString]) -> Result<(), String> {
     let out_dir = out.map_or_else(|| root.join("graphify-out"), PathBuf::from);
 
     let discovery = discover::discover(root);
-    let extracted = extract_graph(root, &discovery.files);
+    let extracted = extract_graph_in(root, &discovery.files, &out_dir);
     for warning in discovery.warnings.iter().chain(&extracted.warnings) {
         eprintln!("warning: {warning}");
     }
