@@ -12,7 +12,9 @@ use crate::syntax::{children, text};
 pub fn collect(root: &Path, path: &str, source: &str, tree: Node) -> HashMap<String, String> {
     let current = root.join(path);
     let mut unresolved = HashMap::new();
-    visit(tree, root, &current, source, &mut unresolved);
+    let mut bindings = HashMap::new();
+    index_bindings(tree, source, &mut bindings);
+    visit(tree, root, &current, source, &bindings, &mut unresolved);
     unresolved
 }
 
@@ -21,6 +23,7 @@ fn visit(
     root: &Path,
     current: &Path,
     source: &str,
+    bindings: &HashMap<String, usize>,
     unresolved: &mut HashMap<String, String>,
 ) {
     if node.kind() == "import_from_statement"
@@ -28,7 +31,7 @@ fn visit(
             .parent()
             .is_some_and(|parent| parent.kind() == "module")
     {
-        record(node, root, current, source, unresolved);
+        record(node, root, current, source, bindings, unresolved);
     }
     if matches!(
         node.kind(),
@@ -37,7 +40,7 @@ fn visit(
         return;
     }
     for child in children(node) {
-        visit(child, root, current, source, unresolved);
+        visit(child, root, current, source, bindings, unresolved);
     }
 }
 
@@ -46,6 +49,7 @@ fn record(
     root: &Path,
     current: &Path,
     source: &str,
+    bindings: &HashMap<String, usize>,
     unresolved: &mut HashMap<String, String>,
 ) {
     let Some(module_node) = node.child_by_field_name("module_name") else {
@@ -60,7 +64,7 @@ fn record(
         if local == "*" {
             continue;
         }
-        if !resolved && stays_bound(node, &local, source) {
+        if !resolved && stays_bound(node, &local, source, bindings) {
             unresolved.insert(local, raw.to_owned());
         } else {
             unresolved.remove(&local);
@@ -68,60 +72,67 @@ fn record(
     }
 }
 
-fn stays_bound(node: Node, name: &str, source: &str) -> bool {
+fn stays_bound(node: Node, name: &str, source: &str, bindings: &HashMap<String, usize>) -> bool {
     if under_type_checking(node, source) {
         return false;
     }
-    let Some(root) = root_module(node) else {
-        return false;
-    };
-    !later_binding(root, node.start_byte(), name, source)
+    !bindings
+        .get(name)
+        .is_some_and(|start| *start > node.start_byte())
 }
 
-fn root_module(node: Node) -> Option<Node> {
-    let mut current = node;
-    while let Some(parent) = current.parent() {
-        current = parent;
-    }
-    (current.kind() == "module").then_some(current)
-}
-
-fn later_binding(node: Node, after: usize, name: &str, source: &str) -> bool {
-    if node.start_byte() > after && !under_type_checking(node, source) && binds(node, name, source)
-    {
-        return true;
+/// Latest module-scope binding of each name. Function and class bodies are not
+/// entered, matching the previous per-import scan.
+fn index_bindings(node: Node, source: &str, bindings: &mut HashMap<String, usize>) {
+    if !under_type_checking(node, source) {
+        record_binding(node, source, bindings);
     }
     if matches!(
         node.kind(),
         "function_definition" | "class_definition" | "lambda"
     ) {
-        return node.start_byte() > after && binds(node, name, source);
+        record_binding(node, source, bindings);
+        return;
     }
-    children(node)
-        .into_iter()
-        .any(|child| later_binding(child, after, name, source))
+    for child in children(node) {
+        index_bindings(child, source, bindings);
+    }
 }
 
-fn binds(node: Node, name: &str, source: &str) -> bool {
+fn record_binding(node: Node, source: &str, bindings: &mut HashMap<String, usize>) {
     match node.kind() {
         "function_definition" | "class_definition" => {
-            crate::syntax::field_text(node, "name", source) == Some(name)
+            if let Some(name) = crate::syntax::field_text(node, "name", source) {
+                note(bindings, name, node.start_byte());
+            }
         }
-        "import_from_statement" | "import_statement" => imports::bindings(node, source)
-            .iter()
-            .any(|(_, local)| local == name),
-        "assignment" | "augmented_assignment" => node
-            .child_by_field_name("left")
-            .is_some_and(|left| target_has(left, name, source)),
-        _ => false,
+        "import_from_statement" | "import_statement" => {
+            for (_, local) in imports::bindings(node, source) {
+                note(bindings, &local, node.start_byte());
+            }
+        }
+        "assignment" | "augmented_assignment" => {
+            if let Some(left) = node.child_by_field_name("left") {
+                note_targets(left, source, node.start_byte(), bindings);
+            }
+        }
+        _ => {}
     }
 }
 
-fn target_has(node: Node, name: &str, source: &str) -> bool {
+fn note(bindings: &mut HashMap<String, usize>, name: &str, start: usize) {
+    bindings
+        .entry(name.to_owned())
+        .and_modify(|seen| *seen = (*seen).max(start))
+        .or_insert(start);
+}
+
+fn note_targets(node: Node, source: &str, start: usize, bindings: &mut HashMap<String, usize>) {
     if node.kind() == "identifier" {
-        return text(node, source) == name;
+        note(bindings, text(node, source), start);
+        return;
     }
-    children(node)
-        .into_iter()
-        .any(|child| target_has(child, name, source))
+    for child in children(node) {
+        note_targets(child, source, start, bindings);
+    }
 }

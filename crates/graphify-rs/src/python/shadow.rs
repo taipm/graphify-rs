@@ -7,9 +7,9 @@ use tree_sitter::Node;
 
 use crate::python::scope::{
     ComprehensionTargets, Names, assignment_targets, global_names, identifiers, import_bound_names,
-    is_import, is_scope, local_import_names, local_names, parameter_names, rebound_names,
+    local_names, parameter_names, rebound_names,
 };
-use crate::syntax::{ancestors, children, field_text, fields, named_children, text};
+use crate::syntax::{ancestors, children, field_text, named_children};
 
 #[derive(Debug)]
 struct ParameterScope<'t> {
@@ -23,7 +23,6 @@ pub struct Scopes<'t> {
     source: &'t str,
     root: Node<'t>,
     parameters: HashMap<usize, ParameterScope<'t>>,
-    imports: HashMap<usize, Names<'t>>,
     globals: HashMap<usize, Names<'t>>,
     locals: HashMap<(usize, ComprehensionTargets), Names<'t>>,
     lambdas: HashMap<usize, Names<'t>>,
@@ -35,17 +34,10 @@ impl<'t> Scopes<'t> {
             source,
             root,
             parameters: HashMap::new(),
-            imports: HashMap::new(),
             globals: HashMap::new(),
             locals: HashMap::new(),
             lambdas: HashMap::new(),
         }
-    }
-
-    pub fn local_imports(&mut self, scope: Node<'t>) -> &Names<'t> {
-        self.imports
-            .entry(scope.id())
-            .or_insert_with(|| local_import_names(scope, self.source))
     }
 
     pub fn globals(&mut self, function: Node<'t>) -> &Names<'t> {
@@ -101,29 +93,6 @@ impl<'t> Scopes<'t> {
         false
     }
 
-    pub fn is_locally_imported(&mut self, node: Node<'t>, name: &str) -> bool {
-        let mut child = node;
-        let mut in_own_scope = true;
-        for scope in ancestors(node) {
-            let is_class = scope.kind() == "class_definition";
-            if is_class && !in_own_scope {
-                child = scope;
-                continue;
-            }
-            if is_class || scope.kind() == "function_definition" {
-                if scope.child_by_field_name("body") != Some(child) {
-                    return false;
-                }
-                if self.local_imports(scope).contains(name) {
-                    return true;
-                }
-                in_own_scope = false;
-            }
-            child = scope;
-        }
-        false
-    }
-
     pub fn is_lambda_parameter(&mut self, node: Node<'t>, name: &str) -> bool {
         let mut child = node;
         for scope in ancestors(node) {
@@ -173,65 +142,6 @@ impl<'t> Scopes<'t> {
         }
         false
     }
-
-    /// Whether a parameter, local or module-level rebinding hides the class a constructor names.
-    pub fn hides_constructor(&mut self, node: Node<'t>, name: &str) -> bool {
-        if matches!(name, "self" | "cls") {
-            return false;
-        }
-        if self.is_lambda_parameter(node, name) {
-            return true;
-        }
-        let mut comprehensions = ComprehensionTargets::Include;
-        for scope in ancestors(node) {
-            if scope.kind() == "function_definition" {
-                if self.locals(scope, comprehensions).contains(name) {
-                    return true;
-                }
-                comprehensions = ComprehensionTargets::Exclude;
-            }
-        }
-        self.locals(self.root, comprehensions).contains(name)
-    }
-
-    pub fn constructor_origin(&mut self, node: Node<'t>, name: &str) -> ConstructorOrigin<'t> {
-        let function = ancestors(node).find(|scope| {
-            scope.kind() == "function_definition" && self.local_imports(*scope).contains(name)
-        });
-        let Some(body) = function.and_then(|function| function.child_by_field_name("body")) else {
-            return ConstructorOrigin::File;
-        };
-        let mut origins = Vec::new();
-        let mut pending = vec![body];
-        while let Some(node) = pending.pop() {
-            if is_scope(node) {
-                continue;
-            }
-            if !is_import(node) {
-                pending.extend(named_children(node));
-                continue;
-            }
-            if import_bound_names(node, self.source).contains(&name) {
-                let is_plain = fields(node, "name").into_iter().any(|item| {
-                    let written = text(item, self.source);
-                    written == name || written == format!("{name} as {name}")
-                });
-                origins.push(field_text(node, "module_name", self.source).filter(|_| is_plain));
-            }
-        }
-        origins.dedup();
-        match origins.as_slice() {
-            [Some(module)] => ConstructorOrigin::Module(module),
-            _ => ConstructorOrigin::Unknown,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConstructorOrigin<'t> {
-    File,
-    Module(&'t str),
-    Unknown,
 }
 
 fn comprehension_binds<'t>(

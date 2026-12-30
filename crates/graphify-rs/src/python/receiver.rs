@@ -262,13 +262,13 @@ fn rebinds_dynamically(root: Node, source: &str) -> bool {
 #[derive(Debug)]
 struct ModuleInstance<'t> {
     class: &'t str,
-    guard: ReceiverGuard<'t>,
+    proven: HashMap<&'t str, HashSet<usize>>,
 }
 
 /// Module-level names bound once to a constructor call, such as `client = Client()`.
-#[derive(Debug, Default)]
 pub struct ModuleInstances<'t> {
     by_name: HashMap<&'t str, ModuleInstance<'t>>,
+    guard: ReceiverGuard<'t>,
 }
 
 impl<'t> ModuleInstances<'t> {
@@ -303,6 +303,7 @@ impl<'t> ModuleInstances<'t> {
         }
 
         let mut by_name = HashMap::new();
+        let mut guard = ReceiverGuard::new(root, source);
         for assignment in assignments {
             let Some((receiver, constructor)) = constructed(assignment, source) else {
                 continue;
@@ -320,21 +321,19 @@ impl<'t> ModuleInstances<'t> {
                 .or_default()
                 .insert(declaration.id());
             proven.entry(receiver).or_default().insert(assignment.id());
-            let mut guard = ReceiverGuard::new(root, source);
-            guard.proven = Some(proven);
+            guard.proven = Some(proven.clone());
             if guard.is_proven(assignment, constructor) && guard.is_proven(assignment, receiver) {
-                by_name.insert(receiver, ModuleInstance { class, guard });
+                by_name.insert(receiver, ModuleInstance { class, proven });
             }
         }
-        Self { by_name }
+        Self { by_name, guard }
     }
 
     pub fn class_of(&mut self, node: Node<'t>, name: &str) -> Option<&'t str> {
-        let instance = self.by_name.get_mut(name)?;
-        instance
-            .guard
-            .is_proven(node, name)
-            .then_some(instance.class)
+        let instance = self.by_name.get(name)?;
+        let class = instance.class;
+        self.guard.proven = Some(instance.proven.clone());
+        self.guard.is_proven(node, name).then_some(class)
     }
 }
 

@@ -237,27 +237,65 @@ pub fn enclosing_locals<'t>(
     function_node: impl Fn(&str) -> Option<Node<'t>>,
     scope_parents: &std::collections::HashMap<String, String>,
     lexical: &std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+    cache: &mut ScopeCache,
 ) -> HashSet<String> {
     let mut bound = HashSet::new();
-    let mut claimed = scope_claims(caller, source, &function_node, lexical);
+    let mut claimed = cache.claims(caller, source, &function_node, lexical);
     let mut seen = HashSet::from([caller.to_owned()]);
     let mut scope = scope_parents.get(caller).cloned();
     while let Some(current) = scope {
         if !seen.insert(current.clone()) {
             break;
         }
-        let visible = visible_locals(&current, source, &function_node);
+        let visible = cache.visible(&current, source, &function_node);
         bound.extend(
             visible
                 .iter()
                 .filter(|name| !claimed.contains(*name))
                 .cloned(),
         );
-        claimed.extend(visible);
-        claimed.extend(scope_claims(&current, source, &function_node, lexical));
+        claimed.extend(visible.iter().cloned());
+        claimed.extend(cache.claims(&current, source, &function_node, lexical));
         scope = scope_parents.get(&current).cloned();
     }
     bound
+}
+
+#[derive(Default)]
+pub struct ScopeCache {
+    visible: std::collections::HashMap<String, HashSet<String>>,
+    claims: std::collections::HashMap<String, HashSet<String>>,
+}
+
+impl ScopeCache {
+    fn visible<'t>(
+        &mut self,
+        scope: &str,
+        source: &'t str,
+        function_node: &impl Fn(&str) -> Option<Node<'t>>,
+    ) -> HashSet<String> {
+        if let Some(names) = self.visible.get(scope) {
+            return names.clone();
+        }
+        let names = visible_locals(scope, source, function_node);
+        self.visible.insert(scope.to_owned(), names.clone());
+        names
+    }
+
+    fn claims<'t>(
+        &mut self,
+        scope: &str,
+        source: &'t str,
+        function_node: &impl Fn(&str) -> Option<Node<'t>>,
+        lexical: &std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+    ) -> HashSet<String> {
+        if let Some(names) = self.claims.get(scope) {
+            return names.clone();
+        }
+        let names = scope_claims(scope, source, function_node, lexical);
+        self.claims.insert(scope.to_owned(), names.clone());
+        names
+    }
 }
 
 fn visible_locals<'t>(

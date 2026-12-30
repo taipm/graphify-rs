@@ -16,13 +16,13 @@ pub fn extract(file: &Extractor) -> Vec<RawCall> {
     for (caller, body) in &file.bodies {
         let function = file.function_node(caller).unwrap_or(*body);
         let locals = local_types(function, file.source);
-        types.insert((*caller).to_owned(), locals.clone());
         if let Some(owner) = file.method_owner(caller) {
             let assigned = fields.entry(owner).or_default();
             for (attribute, _) in self_attribute_types(*body, file.source, &locals) {
                 assigned.insert(attribute);
             }
         }
+        types.insert((*caller).to_owned(), locals);
     }
     let mut raw_calls = Vec::new();
     for (caller, body) in &file.bodies {

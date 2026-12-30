@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+use rayon::prelude::*;
+
 use tree_sitter::{Node, Parser};
 
 use crate::grammars::Grammar;
@@ -18,15 +20,49 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
         .map(|node| node.source_file.clone())
         .collect();
     let index = Index::build(corpus);
-    let mut parser = Parser::new();
-    if parser.set_language(&Grammar::Python.into()).is_err() {
-        return;
-    }
-    let mut extra = Vec::new();
-    for path in files {
-        extra.extend(file_uses(root, &path, corpus, &index, &mut parser));
-    }
+    let owners = owner_index(corpus);
+    let mut paths: Vec<String> = files.into_iter().collect();
+    paths.sort();
+    let extra: Vec<Edge> = paths
+        .par_iter()
+        .map_init(
+            || {
+                let mut parser = Parser::new();
+                let ready = parser.set_language(&Grammar::Python.into()).is_ok();
+                (parser, ready)
+            },
+            |(parser, ready), path| {
+                if *ready {
+                    file_uses(root, path, &index, &owners, parser)
+                } else {
+                    Vec::new()
+                }
+            },
+        )
+        .flatten()
+        .collect();
     corpus.edges.extend(extra);
+    crate::python::clear_parsed();
+}
+
+fn owner_index(corpus: &FileExtraction) -> HashMap<String, HashMap<(String, String), String>> {
+    let mut owners: HashMap<String, HashMap<(String, String), String>> = HashMap::new();
+    for node in &corpus.nodes {
+        if node.source_file.is_empty() {
+            continue;
+        }
+        owners.entry(node.source_file.clone()).or_default().insert(
+            (
+                node.label
+                    .trim_end_matches("()")
+                    .trim_start_matches('.')
+                    .to_owned(),
+                node.source_location.clone().unwrap_or_default(),
+            ),
+            node.id.clone(),
+        );
+    }
+    owners
 }
 
 struct Index {
@@ -82,8 +118,8 @@ impl Index {
 fn file_uses(
     root: &Path,
     path: &str,
-    corpus: &FileExtraction,
     index: &Index,
+    owners: &HashMap<String, HashMap<(String, String), String>>,
     parser: &mut Parser,
 ) -> Vec<Edge> {
     let Ok(source) = fs::read_to_string(root.join(path)) else {
@@ -96,14 +132,22 @@ fn file_uses(
         padded = format!("{source}\n");
         padded.as_str()
     };
-    let Some(tree) = parser.parse(source, None) else {
-        return Vec::new();
+    let cached = crate::python::take_parsed(path);
+    let parsed;
+    let (source, tree) = if let Some((cached_source, cached_tree)) = cached.as_ref() {
+        (cached_source.as_str(), cached_tree)
+    } else {
+        let Some(tree) = parser.parse(source, None) else {
+            return Vec::new();
+        };
+        parsed = tree;
+        (source, &parsed)
     };
     let targets = import_targets(path, tree.root_node(), source, index);
     if targets.is_empty() {
         return Vec::new();
     }
-    let owners = owners(tree.root_node(), source, path, corpus);
+    let owners = mapped_owners(tree.root_node(), source, path, owners);
     let mut first: HashMap<(String, String), usize> = HashMap::new();
     collect(
         tree.root_node(),
@@ -233,28 +277,16 @@ fn resolve_stem(
         .filter(|stem| by_stem.contains_key(stem))
 }
 
-fn owners(
+fn mapped_owners(
     root: Node,
     source: &str,
     path: &str,
-    corpus: &FileExtraction,
+    owners: &HashMap<String, HashMap<(String, String), String>>,
 ) -> Vec<(usize, usize, String)> {
     let mut mapped = Vec::new();
-    let ids: HashMap<(&str, &str), &str> = corpus
-        .nodes
-        .iter()
-        .filter(|node| node.source_file == path)
-        .map(|node| {
-            (
-                (
-                    node.label.trim_end_matches("()").trim_start_matches('.'),
-                    node.source_location.as_deref().unwrap_or(""),
-                ),
-                node.id.as_str(),
-            )
-        })
-        .collect();
-    walk_defs(root, source, &ids, &mut mapped);
+    let empty = HashMap::new();
+    let ids = owners.get(path).unwrap_or(&empty);
+    walk_defs(root, source, ids, &mut mapped);
     mapped.sort_by_key(|item| item.0);
     mapped
 }
@@ -262,15 +294,15 @@ fn owners(
 fn walk_defs(
     node: Node,
     source: &str,
-    ids: &HashMap<(&str, &str), &str>,
+    ids: &HashMap<(String, String), String>,
     mapped: &mut Vec<(usize, usize, String)>,
 ) {
     if matches!(node.kind(), "function_definition" | "class_definition")
         && let Some(name) = node.child_by_field_name("name")
     {
         let line = format!("L{}", name.start_position().row + 1);
-        if let Some(id) = ids.get(&(text(name, source), line.as_str())) {
-            mapped.push((node.start_byte(), node.end_byte(), (*id).to_owned()));
+        if let Some(id) = ids.get(&(text(name, source).to_owned(), line)) {
+            mapped.push((node.start_byte(), node.end_byte(), id.clone()));
         }
     }
     for child in children(node) {

@@ -21,6 +21,27 @@ mod unresolved;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use tree_sitter::Tree;
+
+fn parsed_trees() -> &'static Mutex<HashMap<String, (String, Tree)>> {
+    static TREES: OnceLock<Mutex<HashMap<String, (String, Tree)>>> = OnceLock::new();
+    TREES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn take_parsed(path: &str) -> Option<(String, Tree)> {
+    parsed_trees()
+        .lock()
+        .ok()
+        .and_then(|mut trees| trees.remove(path))
+}
+
+pub fn clear_parsed() {
+    if let Ok(mut trees) = parsed_trees().lock() {
+        trees.clear();
+    }
+}
 
 use tree_sitter::{Node, Parser};
 
@@ -55,10 +76,15 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     let tree = parser
         .parse(source, None)
         .ok_or_else(|| "the parser returned no syntax tree".to_owned())?;
+    if let Ok(mut trees) = parsed_trees().lock() {
+        trees.insert(path.to_owned(), (source.to_owned(), tree.clone()));
+    }
     let tree_root = tree.root_node();
     let mut extractor = Extractor::new(root, path, source, tree_root);
     extractor.walk(tree_root, None);
     extractor.record_aliases();
+    extractor.index_labels();
+    extractor.index_functions();
     let (call_edges, mut raw_calls) = calls::extract(&extractor);
     let (indirect_edges, indirect_raw) = indirect::extract(&extractor, &call_edges, &raw_calls);
     raw_calls.extend(indirect_raw);
@@ -108,7 +134,10 @@ pub(super) struct Extractor<'t> {
     pub(super) lexical: HashMap<String, HashMap<String, String>>,
     pub(super) scope_parents: HashMap<String, String>,
     pub(super) bodies: Vec<(String, Node<'t>)>,
-    functions: HashMap<String, Node<'t>>,
+    pub(super) functions: HashMap<String, Node<'t>>,
+    nested_labels: HashMap<String, String>,
+    method_owners: HashMap<String, String>,
+    import_bindings: HashMap<String, (String, String, bool)>,
     pub(super) aliases: HashMap<String, String>,
 }
 
@@ -139,6 +168,9 @@ impl<'t> Extractor<'t> {
             scope_parents: HashMap::new(),
             bodies: Vec::new(),
             functions: HashMap::new(),
+            nested_labels: HashMap::new(),
+            method_owners: HashMap::new(),
+            import_bindings: HashMap::new(),
             aliases: HashMap::new(),
         };
         let name = path.rsplit('/').next().unwrap_or(path);
@@ -238,17 +270,10 @@ impl<'t> Extractor<'t> {
 
     pub(super) fn stamp_raw(&self, written: &str, raw: &mut crate::schema::RawCall) {
         raw.python_local = Some(written.to_owned());
-        if let Some((imported, file, body)) = self.edges.iter().find_map(|edge| {
-            let import = edge.python_import.as_ref()?;
-            let file = import.target_file.clone()?;
-            import.bindings.iter().find_map(|(imported, local)| {
-                (local == written)
-                    .then(|| (imported.clone(), file.clone(), edge.python_body_import))
-            })
-        }) {
-            raw.callee = imported;
+        if let Some((imported, file, body)) = self.import_bindings.get(written) {
+            raw.callee = imported.clone();
             if !body {
-                raw.python_import_file = Some(file);
+                raw.python_import_file = Some(file.clone());
             }
         }
     }
@@ -307,20 +332,53 @@ impl<'t> Extractor<'t> {
         if let Some(id) = self.classes.get(name) {
             return Some(id.clone());
         }
-        self.nodes.iter().find_map(|node| {
-            if !self.scope_parents.contains_key(&node.id) {
-                return None;
+        self.nested_labels.get(name).cloned()
+    }
+
+    fn index_functions(&mut self) {
+        for ((owner, _), method) in &self.methods {
+            self.method_owners
+                .entry(method.clone())
+                .or_insert_with(|| owner.clone());
+        }
+        for edge in &self.edges {
+            let Some(import) = &edge.python_import else {
+                continue;
+            };
+            let Some(file) = import.target_file.clone() else {
+                continue;
+            };
+            for (imported, local) in &import.bindings {
+                self.import_bindings
+                    .entry(local.clone())
+                    .or_insert_with(|| (imported.clone(), file.clone(), edge.python_body_import));
             }
-            let label = node.label.trim_end_matches("()").trim_start_matches('.');
-            (label == name).then(|| node.id.clone())
-        })
+        }
+        for (id, body) in &self.bodies {
+            if let Some(function) = body.parent() {
+                self.functions.entry(id.clone()).or_insert(function);
+            }
+        }
+    }
+
+    fn index_labels(&mut self) {
+        for node in &self.nodes {
+            if !self.scope_parents.contains_key(&node.id) {
+                continue;
+            }
+            let label = node
+                .label
+                .trim_end_matches("()")
+                .trim_start_matches('.')
+                .to_owned();
+            self.nested_labels
+                .entry(label)
+                .or_insert_with(|| node.id.clone());
+        }
     }
 
     pub(super) fn method_owner(&self, method: &str) -> Option<&str> {
-        self.methods
-            .iter()
-            .find(|(_, id)| id.as_str() == method)
-            .map(|((owner, _), _)| owner.as_str())
+        self.method_owners.get(method).map(String::as_str)
     }
 
     pub(super) fn function_node(&self, id: &str) -> Option<Node<'t>> {
