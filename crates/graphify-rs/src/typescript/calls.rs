@@ -170,7 +170,12 @@ fn call(
     let line = line(node);
     match function.kind() {
         "identifier" | "type_identifier" => {
-            let callee = text(function, file.source);
+            let written = text(function, file.source);
+            let callee = file
+                .import_aliases
+                .get(written)
+                .map(String::as_str)
+                .unwrap_or(written);
             if callee == "require" || LANGUAGE_GLOBALS.contains(&callee) {
                 return;
             }

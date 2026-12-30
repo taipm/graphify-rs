@@ -19,9 +19,6 @@ pub enum Language {
 impl Language {
     pub fn from_path(path: &Path) -> Option<Self> {
         let name = path.file_name()?.to_str()?;
-        if name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts") {
-            return None;
-        }
         if name == "package.json"
             || name == "jsconfig.json"
             || name == "tsconfig.json"

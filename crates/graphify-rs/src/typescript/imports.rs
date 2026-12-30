@@ -75,6 +75,10 @@ fn named_imports(
                     continue;
                 };
                 let sym = text(name, file.source);
+                if let Some(alias) = spec.child_by_field_name("alias") {
+                    file.import_aliases
+                        .insert(text(alias, file.source).to_owned(), sym.to_owned());
+                }
                 file.edges.push(import_edge(
                     &file.file_id,
                     &make_id(&[target_stem, sym]),
@@ -111,9 +115,13 @@ fn named_reexports(
             if sym == "default" {
                 continue;
             }
+            let exported = spec
+                .child_by_field_name("alias")
+                .map(|alias| text(alias, file.source))
+                .unwrap_or(sym);
             file.edges.push(import_edge(
                 &file.file_id,
-                &make_id(&[target_stem, sym]),
+                &make_id(&[target_stem, exported]),
                 "re_exports",
                 file.path,
                 line,

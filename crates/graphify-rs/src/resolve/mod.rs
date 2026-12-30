@@ -23,6 +23,7 @@ mod swift_dispatch;
 mod swift_members;
 mod swift_merge;
 mod swift_scope;
+mod ts_bind;
 mod ts_calls;
 mod ts_collapse;
 mod ts_imports;
