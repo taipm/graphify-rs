@@ -10,6 +10,14 @@ pub fn constructor_of<'a>(file: &'a Extractor, class_id: &str) -> Option<&'a str
         .map(String::as_str)
 }
 
+pub fn constructed_type(object: Node, source: &str) -> Option<String> {
+    if object.kind() != "new_expression" {
+        return None;
+    }
+    let constructor = object.child_by_field_name("constructor")?;
+    (constructor.kind() == "identifier").then(|| text(constructor, source).to_owned())
+}
+
 pub fn member_receiver(object: Node, source: &str) -> Option<String> {
     if object.kind() == "identifier" {
         return Some(text(object, source).to_owned());

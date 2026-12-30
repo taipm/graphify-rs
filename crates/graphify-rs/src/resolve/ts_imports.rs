@@ -27,6 +27,11 @@ pub fn bind(root: &Path, corpus: &mut FileExtraction) {
     crate::resolve::ts_reexport::emit_local_reexports(root, corpus);
 }
 
+pub(super) fn exports(root: &Path, corpus: &FileExtraction) -> HashMap<(String, String), String> {
+    let symbols = symbol_index(corpus);
+    crate::resolve::ts_exports::export_index(root, corpus, &symbols)
+}
+
 pub(super) fn js_files(corpus: &FileExtraction) -> Vec<String> {
     let mut files: Vec<String> = corpus
         .nodes

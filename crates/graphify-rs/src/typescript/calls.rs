@@ -267,6 +267,7 @@ fn call(
                 return;
             }
             let receiver = object.and_then(|object| member_receiver(object, file.source));
+            let receiver_type = object.and_then(|object| constructed_type(object, file.source));
             raw_calls.push(raw(
                 caller,
                 callee,
@@ -274,7 +275,7 @@ fn call(
                 line,
                 true,
                 receiver.as_deref(),
-                None,
+                receiver_type.as_deref(),
             ));
         }
         _ => {}
@@ -465,4 +466,6 @@ fn jsx(
     raw_calls.push(raw(caller, callee, file.path, line, false, None, None));
 }
 
-use crate::typescript::call_help::{call_edge, constructor_of, member_receiver, owner_class, raw};
+use crate::typescript::call_help::{
+    call_edge, constructed_type, constructor_of, member_receiver, owner_class, raw,
+};

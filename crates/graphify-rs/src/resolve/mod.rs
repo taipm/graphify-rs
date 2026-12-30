@@ -24,6 +24,7 @@ mod swift_members;
 mod swift_merge;
 mod swift_scope;
 mod ts_bind;
+mod ts_call_index;
 mod ts_calls;
 mod ts_collapse;
 mod ts_exports;
@@ -91,7 +92,7 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     stubs::rewire(&mut corpus, &stubs, &crates, root);
     py_imports::bind(root, &mut corpus);
     ts_imports::bind(root, &mut corpus);
-    ts_calls::resolve(&mut corpus);
+    ts_calls::resolve(root, &mut corpus);
     calls::resolve(&mut corpus, &crates);
     py_uses::resolve(root, &mut corpus);
     let resolved = members::resolve(&corpus);

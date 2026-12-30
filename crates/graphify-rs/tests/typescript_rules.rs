@@ -236,6 +236,158 @@ fn destructured_require_binds_the_exported_name() {
 }
 
 #[test]
+fn renamed_barrel_export_resolves_the_call() {
+    let root = scratch("rename-call");
+    put(&root, "x.ts", "export function original() { return 1 }\n");
+    put(
+        &root,
+        "index.ts",
+        "export function local() { return 2 }\nexport { original as renamed } from './x'\n",
+    );
+    put(
+        &root,
+        "app.ts",
+        "import { renamed } from './index'\nexport function run() { return renamed() }\n",
+    );
+    let graph = graph(&root);
+    assert!(has_edge(
+        &graph,
+        "app_run",
+        "calls",
+        "x_original",
+        "EXTRACTED"
+    ));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn local_reexport_of_an_import_keeps_the_symbol_edge() {
+    let root = scratch("local-reexport");
+    put(
+        &root,
+        "fake-desktop.ts",
+        "export class FakeDesktop { open() { return 1 } }\n",
+    );
+    put(
+        &root,
+        "index.ts",
+        "import { FakeDesktop } from './fake-desktop'\nexport function local() { return 0 }\nexport { FakeDesktop }\n",
+    );
+    put(
+        &root,
+        "app.ts",
+        "import { FakeDesktop } from './index'\nexport function run() { return new FakeDesktop().open() }\n",
+    );
+    let graph = graph(&root);
+    assert!(has_edge(
+        &graph,
+        "index",
+        "re_exports",
+        "fake_desktop",
+        "EXTRACTED"
+    ));
+    assert!(has_edge(
+        &graph,
+        "app",
+        "imports",
+        "fake_desktop_fakedesktop",
+        "EXTRACTED"
+    ));
+    assert!(!has_node(&graph, "index_fakedesktop"));
+    assert!(has_edge(
+        &graph,
+        "app_run",
+        "calls",
+        "fake_desktop_fakedesktop_open",
+        "INFERRED"
+    ));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn star_and_line_barrel_reexports_bind_through_local_symbols() {
+    let root = scratch("star-line");
+    put(
+        &root,
+        "fake-review.ts",
+        "export function fakeReview() { return 2 }\n",
+    );
+    put(
+        &root,
+        "fake-desktop.ts",
+        "export class FakeDesktop { open() { return 1 } }\n",
+    );
+    put(
+        &root,
+        "index.ts",
+        "export function local() { return 0 }\nexport * from './fake-review'\n",
+    );
+    let mut conversations = String::from("export function local() { return 0 }\n");
+    for index in 0..63 {
+        conversations.push_str(&format!("const pad{index} = {index}\n"));
+    }
+    conversations.push_str("export { FakeDesktop } from './fake-desktop'\n");
+    put(&root, "conversations.ts", &conversations);
+    put(
+        &root,
+        "app.ts",
+        "import { fakeReview } from './index'\nimport { FakeDesktop } from './conversations'\nexport function run() { return fakeReview() + new FakeDesktop().open() }\n",
+    );
+    let graph = graph(&root);
+    assert!(has_edge(
+        &graph,
+        "index",
+        "re_exports",
+        "fake_review",
+        "EXTRACTED"
+    ));
+    assert!(has_edge(
+        &graph,
+        "conversations",
+        "re_exports",
+        "fake_desktop_fakedesktop",
+        "EXTRACTED"
+    ));
+    assert!(has_edge(
+        &graph,
+        "app_run",
+        "calls",
+        "fake_review_fakereview",
+        "EXTRACTED"
+    ));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn type_only_barrel_reexport_keeps_the_type_edge() {
+    let root = scratch("type-barrel");
+    put(
+        &root,
+        "x.ts",
+        "export type Item = { n: number }\nexport function value() { return 1 }\n",
+    );
+    put(
+        &root,
+        "index.ts",
+        "export function local() { return 2 }\nexport type { Item } from './x'\n",
+    );
+    put(
+        &root,
+        "app.ts",
+        "import type { Item } from './index'\nexport function run(item: Item) { return item.n }\n",
+    );
+    let graph = graph(&root);
+    assert!(has_edge(
+        &graph,
+        "index",
+        "re_exports",
+        "x_item",
+        "EXTRACTED"
+    ));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn mixed_language_resolution_stays_within_the_time_bound() {
     let root = scratch("perf");
     let ts_files = 350;
@@ -267,6 +419,64 @@ fn mixed_language_resolution_stays_within_the_time_bound() {
     assert!(
         elapsed.as_secs_f64() < 5.0,
         "mixed extraction took {:.3}s",
+        elapsed.as_secs_f64()
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn large_mixed_corpus_stays_within_the_time_bound() {
+    let root = scratch("perf-large");
+    let rust_files = 2500;
+    let ts_files = 650;
+    for index in 0..rust_files {
+        let body = (0..16)
+            .map(|item| format!("pub fn f{index}_{item}() -> i32 {{ {item} }}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        put(&root, &format!("rs/m{index}.rs"), &format!("{body}\n"));
+    }
+    for index in 0..ts_files {
+        put(
+            &root,
+            &format!("ts/f{index}.ts"),
+            &format!(
+                "export function helper{index}() {{ return {index} }}\nexport class Box{index} {{ value() {{ return helper{index}() }} }}\n"
+            ),
+        );
+    }
+    for barrel in (0..ts_files).step_by(10) {
+        let exports = (barrel..(barrel + 10).min(ts_files))
+            .map(|index| format!("export {{ helper{index} }} from './f{index}'"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        put(
+            &root,
+            &format!("ts/barrel{barrel}.ts"),
+            &format!("{exports}\nexport * from './f{barrel}'\n"),
+        );
+    }
+    for index in 0..ts_files {
+        let barrel = (index / 10) * 10;
+        put(
+            &root,
+            &format!("ts/use{index}.ts"),
+            &format!(
+                "import {{ helper{barrel} }} from './barrel{barrel}'\nexport function run{index}() {{ return helper{barrel}() }}\n"
+            ),
+        );
+    }
+    let started = Instant::now();
+    let extracted = extract_graph(&root, &discover(&root).files);
+    let elapsed = started.elapsed();
+    assert!(
+        extracted.graph.nodes.len() > rust_files * 8,
+        "large mixed fixture produced too few nodes"
+    );
+    let bound = if cfg!(debug_assertions) { 20.0 } else { 5.0 };
+    assert!(
+        elapsed.as_secs_f64() < bound,
+        "large mixed extraction took {:.3}s",
         elapsed.as_secs_f64()
     );
     let _ = fs::remove_dir_all(root);

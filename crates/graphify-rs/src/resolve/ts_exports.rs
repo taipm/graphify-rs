@@ -17,6 +17,8 @@ pub(super) fn export_index(
     let mut exports = symbols.clone();
     let mut pending = Vec::new();
     let mut stars = Vec::new();
+    let mut locals = Vec::new();
+    let mut imports: Vec<(String, String, String, String)> = Vec::new();
     for path in js_files(corpus) {
         let Ok(source) = fs::read_to_string(root.join(&path)) else {
             continue;
@@ -32,6 +34,14 @@ pub(super) fn export_index(
             &mut pending,
             &mut stars,
         );
+        collect_locals(
+            tree.root_node(),
+            &source,
+            root,
+            &path,
+            &mut locals,
+            &mut imports,
+        );
     }
     for _ in 0..12 {
         let mut changed = false;
@@ -44,17 +54,39 @@ pub(super) fn export_index(
                 changed = true;
             }
         }
+        let mut by_file: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for ((owner, name), id) in &exports {
+            by_file
+                .entry(owner.clone())
+                .or_default()
+                .push((name.clone(), id.clone()));
+        }
         for (file, target) in &stars {
-            let copied: Vec<(String, String)> = exports
-                .iter()
-                .filter(|((owner, _), _)| owner == target)
-                .map(|((_, name), id)| (name.clone(), id.clone()))
-                .collect();
+            let Some(copied) = by_file.get(target) else {
+                continue;
+            };
             for (name, id) in copied {
-                exports.entry((file.clone(), name)).or_insert_with(|| {
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    exports.entry((file.clone(), name.clone()))
+                {
+                    slot.insert(id.clone());
                     changed = true;
-                    id
-                });
+                }
+            }
+        }
+        for (file, alias, local) in &locals {
+            if exports.contains_key(&(file.clone(), alias.clone())) {
+                continue;
+            }
+            let Some((_, _, module, imported)) = imports
+                .iter()
+                .find(|(owner, local_name, _, _)| owner == file && local_name == local)
+            else {
+                continue;
+            };
+            if let Some(id) = exports.get(&(module.clone(), imported.clone())).cloned() {
+                exports.insert((file.clone(), alias.clone()), id);
+                changed = true;
             }
         }
         if !changed {
@@ -62,6 +94,56 @@ pub(super) fn export_index(
         }
     }
     exports
+}
+
+fn collect_locals(
+    node: tree_sitter::Node,
+    source: &str,
+    root: &Path,
+    path: &str,
+    locals: &mut Vec<(String, String, String)>,
+    imports: &mut Vec<(String, String, String, String)>,
+) {
+    if node.kind() == "import_statement" {
+        if let Some(raw) = module_of(node, source)
+            && let Some(module) = resolve_specifier(root, path, &raw)
+        {
+            for (imported, local) in
+                crate::resolve::ts_parse::named_pairs(node, source, "import_specifier")
+            {
+                imports.push((path.to_owned(), local, module.clone(), imported));
+            }
+        }
+        return;
+    }
+    if node.kind() == "export_statement" && module_of(node, source).is_none() {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if child.kind() != "export_clause" {
+                continue;
+            }
+            let mut inner = child.walk();
+            for spec in child.children(&mut inner) {
+                if spec.kind() != "export_specifier" {
+                    continue;
+                }
+                let Some(name) = spec.child_by_field_name("name") else {
+                    continue;
+                };
+                let local = crate::syntax::text(name, source).to_owned();
+                let alias = spec
+                    .child_by_field_name("alias")
+                    .map(|alias| crate::syntax::text(alias, source).to_owned())
+                    .unwrap_or_else(|| local.clone());
+                locals.push((path.to_owned(), alias, local));
+            }
+        }
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_locals(child, source, root, path, locals, imports);
+    }
 }
 
 fn collect(
