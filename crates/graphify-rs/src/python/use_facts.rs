@@ -1,64 +1,9 @@
 // Ported from graphify/extractors/resolution.py:4870-5071
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-
 use tree_sitter::Node;
 
+use crate::schema::{PythonUseFacts, UseDef, UseImport, UseName};
 use crate::syntax::{children, text};
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct PythonUseFacts {
-    pub imports: Vec<UseImport>,
-    pub defs: Vec<UseDef>,
-    pub names: Vec<UseName>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UseImport {
-    pub module: String,
-    pub imported: String,
-    pub local: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UseDef {
-    pub name: String,
-    pub line: String,
-    pub start: usize,
-    pub end: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UseName {
-    pub name: String,
-    pub start: usize,
-    pub line: usize,
-}
-
-fn store() -> &'static Mutex<HashMap<String, PythonUseFacts>> {
-    static FACTS: OnceLock<Mutex<HashMap<String, PythonUseFacts>>> = OnceLock::new();
-    FACTS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub fn remember(path: &str, facts: PythonUseFacts) {
-    if let Ok(mut facts_by_path) = store().lock() {
-        facts_by_path.insert(path.to_owned(), facts);
-    }
-}
-
-pub fn clear() {
-    if let Ok(mut facts) = store().lock() {
-        facts.clear();
-    }
-}
-
-pub fn take_all() -> HashMap<String, PythonUseFacts> {
-    store()
-        .lock()
-        .map(|mut facts| std::mem::take(&mut *facts))
-        .unwrap_or_default()
-}
 
 // children is still used for import bindings
 

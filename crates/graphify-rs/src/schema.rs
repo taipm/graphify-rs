@@ -232,6 +232,37 @@ pub struct FileExtraction {
     pub swift_types: std::collections::HashMap<String, String>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub swift_factories: std::collections::HashMap<String, (String, String)>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub python_uses: std::collections::HashMap<String, PythonUseFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PythonUseFacts {
+    pub imports: Vec<UseImport>,
+    pub defs: Vec<UseDef>,
+    pub names: Vec<UseName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseImport {
+    pub module: String,
+    pub imported: String,
+    pub local: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseDef {
+    pub name: String,
+    pub line: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseName {
+    pub name: String,
+    pub start: usize,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

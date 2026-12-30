@@ -5,21 +5,20 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use crate::python::use_facts::PythonUseFacts;
-use crate::schema::{Confidence, Edge, FileExtraction};
+use crate::schema::{Confidence, Edge, FileExtraction, PythonUseFacts};
 
 pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
     let index = Index::build(corpus);
     let owners = owner_index(corpus);
-    let facts = crate::python::use_facts::take_all();
-    let mut paths: Vec<String> = facts.keys().cloned().collect();
+    let mut paths: Vec<String> = corpus.python_uses.keys().cloned().collect();
     paths.sort();
     let extra: Vec<Edge> = paths
         .par_iter()
-        .filter_map(|path| facts.get(path).map(|file| (path, file)))
-        .flat_map(|(path, file)| file_uses(path, file, &index, &owners))
+        .filter_map(|path| corpus.python_uses.get(path).map(|facts| (path, facts)))
+        .flat_map(|(path, facts)| file_uses(path, facts, &index, &owners))
         .collect();
     corpus.edges.extend(extra);
+    corpus.python_uses.clear();
 }
 
 fn owner_index(corpus: &FileExtraction) -> HashMap<String, HashMap<(String, String), String>> {

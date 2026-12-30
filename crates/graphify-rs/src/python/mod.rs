@@ -18,7 +18,7 @@ mod shadow;
 mod types;
 mod typing;
 mod unresolved;
-pub(crate) mod use_facts;
+mod use_facts;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -84,12 +84,14 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     if !unresolved.is_empty() {
         python_unresolved.insert(path.to_owned(), unresolved);
     }
-    use_facts::remember(path, uses);
+    let mut python_uses = std::collections::HashMap::new();
+    python_uses.insert(path.to_owned(), uses);
     Ok(FileExtraction {
         nodes,
         edges,
         raw_calls,
         python_unresolved,
+        python_uses,
         ..FileExtraction::default()
     })
 }

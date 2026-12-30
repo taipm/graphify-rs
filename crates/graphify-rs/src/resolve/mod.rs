@@ -62,6 +62,7 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
         corpus
             .python_unresolved
             .extend(extraction.python_unresolved);
+        corpus.python_uses.extend(extraction.python_uses);
     }
     let crates = Crates::new(root, &corpus.nodes);
 
