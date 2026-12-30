@@ -66,8 +66,9 @@ pub(super) struct Extractor<'t> {
     ambiguous: HashSet<String>,
     pub paths: HashMap<String, String>,
     pub extensions: HashMap<String, (String, usize)>,
-    pub methods: HashMap<(String, String), String>,
     pub bodies: Vec<Body<'t>>,
+    pub protocols: HashSet<String>,
+    pub classes: HashSet<String>,
     pub initializers: Vec<(String, Node<'t>)>,
     pub raw_calls: Vec<schema::RawCall>,
     pub swift_types: HashMap<String, String>,
@@ -75,7 +76,7 @@ pub(super) struct Extractor<'t> {
 }
 
 impl<'t> Extractor<'t> {
-    fn new(path: &'t str, source: &'t str, _root: Node<'t>) -> Self {
+    fn new(path: &'t str, source: &'t str, root: Node<'t>) -> Self {
         let stem = file_stem(path);
         let file_id = make_id(&[&stem]);
         let mut extractor = Self {
@@ -92,8 +93,9 @@ impl<'t> Extractor<'t> {
             ambiguous: HashSet::new(),
             paths: HashMap::new(),
             extensions: HashMap::new(),
-            methods: HashMap::new(),
             bodies: Vec::new(),
+            protocols: HashSet::new(),
+            classes: HashSet::new(),
             initializers: Vec::new(),
             raw_calls: Vec::new(),
             swift_types: HashMap::new(),
@@ -101,6 +103,12 @@ impl<'t> Extractor<'t> {
         };
         let name = path.rsplit('/').next().unwrap_or(path);
         extractor.add_node(&file_id, name, 1, false, false);
+        scan_types(
+            root,
+            source,
+            &mut extractor.protocols,
+            &mut extractor.classes,
+        );
         extractor
     }
 
@@ -227,9 +235,6 @@ impl<'t> Extractor<'t> {
         if let Some(local) = self.locals.get(name) {
             return local.clone();
         }
-        if let Some(id) = self.locals.get(name) {
-            return id.clone();
-        }
         let id = make_id(&[name]);
         if self.node_mut(&id).is_some() {
             return id;
@@ -271,6 +276,30 @@ impl<'t> Extractor<'t> {
                 None
             }
         })
+    }
+}
+
+fn scan_types(
+    node: Node<'_>,
+    source: &str,
+    protocols: &mut HashSet<String>,
+    classes: &mut HashSet<String>,
+) {
+    if node.kind() == "protocol_declaration"
+        && let Some(name) = Extractor::type_name(node, source)
+    {
+        protocols.insert(name.to_owned());
+    }
+    if node.kind() == "class_declaration"
+        && !children(node)
+            .into_iter()
+            .any(|child| child.kind() == "extension")
+        && let Some(name) = Extractor::type_name(node, source)
+    {
+        classes.insert(name.to_owned());
+    }
+    for child in children(node) {
+        scan_types(child, source, protocols, classes);
     }
 }
 

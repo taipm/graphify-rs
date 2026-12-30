@@ -134,7 +134,7 @@ fn collect_refs_into<'t>(
     }
 }
 
-fn generic_names<'t>(node: Node<'t>, source: &'t str) -> Vec<&'t str> {
+pub(super) fn generic_names<'t>(node: Node<'t>, source: &'t str) -> Vec<&'t str> {
     let mut names = Vec::new();
     let mut scope = Some(node);
     while let Some(current) = scope {
@@ -162,7 +162,6 @@ fn generic_names<'t>(node: Node<'t>, source: &'t str) -> Vec<&'t str> {
 
 fn call_sites(extractor: &mut Extractor<'_>, node: Node<'_>, caller: &str) {
     let source = extractor.source;
-    let locals = local_types(node, source);
     walk_below(node, |child| {
         if matches!(
             child.kind(),
@@ -172,7 +171,7 @@ fn call_sites(extractor: &mut Extractor<'_>, node: Node<'_>, caller: &str) {
             return false;
         }
         if child.kind() == "call_expression" {
-            record_call(extractor, child, caller, source, &locals);
+            record_call(extractor, child, caller, source);
         }
         true
     });
@@ -205,45 +204,7 @@ fn receiver_name(node: Node<'_>, source: &str) -> Option<String> {
     None
 }
 
-fn local_types(node: Node<'_>, source: &str) -> std::collections::HashMap<String, String> {
-    let mut locals = std::collections::HashMap::new();
-    walk_below(node, |child| {
-        if child.kind() != "property_declaration" {
-            return true;
-        }
-        let name = children(child).into_iter().find_map(|part| {
-            (part.kind() == "pattern")
-                .then(|| {
-                    children(part)
-                        .into_iter()
-                        .find(|item| item.kind() == "simple_identifier")
-                        .map(|item| text(item, source).to_owned())
-                })
-                .flatten()
-        });
-        let constructed = children(child).into_iter().find_map(|part| {
-            (part.kind() == "call_expression")
-                .then(|| children(part).into_iter().next())
-                .flatten()
-                .and_then(|callee| {
-                    (callee.kind() == "simple_identifier").then(|| text(callee, source).to_owned())
-                })
-        });
-        if let (Some(name), Some(constructed)) = (name, constructed) {
-            locals.insert(name, constructed);
-        }
-        true
-    });
-    locals
-}
-
-fn record_call(
-    extractor: &mut Extractor<'_>,
-    node: Node<'_>,
-    caller: &str,
-    source: &str,
-    locals: &std::collections::HashMap<String, String>,
-) {
+fn record_call(extractor: &mut Extractor<'_>, node: Node<'_>, caller: &str, source: &str) {
     let Some(target) = children(node).into_iter().next() else {
         return;
     };
@@ -264,13 +225,11 @@ fn record_call(
             .next()
             .and_then(|child| receiver_name(child, source));
         if let Some(method) = method {
-            let receiver_type = receiver.as_ref().and_then(|name| locals.get(name).cloned());
             extractor.raw_calls.push(RawCall {
                 caller_nid: caller.to_owned(),
                 callee: method.to_owned(),
                 is_member_call: true,
                 receiver: receiver.clone(),
-                receiver_type,
                 source_file: extractor.path.to_owned(),
                 source_location: Some(format!("L{line}")),
                 ..RawCall::default()

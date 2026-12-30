@@ -31,31 +31,55 @@ fn fixture_copy(name: &str) -> PathBuf {
     root
 }
 
-fn graphify(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_graphify-rs"))
-        .args(args)
-        .output()
-        .unwrap()
+fn graphify_logged(args: &[&str], log: Option<&Path>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_graphify-rs"));
+    command.args(args);
+    if let Some(log) = log {
+        command.env("GRAPHIFY_RS_EXTRACT_LOG", log);
+    }
+    command.output().unwrap()
+}
+
+fn extract_count(log: &Path) -> usize {
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.is_empty())
+        .count()
 }
 
 fn extract(root: &Path, out: &Path) -> Vec<u8> {
-    let output = graphify(&[
-        "extract",
-        root.to_str().unwrap(),
-        "--out",
-        out.to_str().unwrap(),
-    ]);
+    extract_logged(root, out, None)
+}
+
+fn extract_logged(root: &Path, out: &Path, log: Option<&Path>) -> Vec<u8> {
+    let output = graphify_logged(
+        &[
+            "extract",
+            root.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        log,
+    );
     assert!(output.status.success(), "{output:?}");
     fs::read(out.join("graph.json")).unwrap()
 }
 
 fn update(root: &Path, out: &Path) -> Vec<u8> {
-    let output = graphify(&[
-        "update",
-        root.to_str().unwrap(),
-        "--out",
-        out.to_str().unwrap(),
-    ]);
+    update_logged(root, out, None)
+}
+
+fn update_logged(root: &Path, out: &Path, log: Option<&Path>) -> Vec<u8> {
+    let output = graphify_logged(
+        &[
+            "update",
+            root.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        log,
+    );
     assert!(output.status.success(), "{output:?}");
     fs::read(out.join("graph.json")).unwrap()
 }
@@ -117,6 +141,66 @@ fn update_after_edit_matches_fresh_extract() {
     let fresh = extract(&fresh_root, &parent.join("fresh-out"));
     assert_eq!(updated, fresh);
     fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
+fn unchanged_update_reextracts_nothing() {
+    let parent = scratch("cache-hits");
+    let root = parent.join("repo");
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/python"),
+        &root,
+    );
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/swift"),
+        &root.join("swift"),
+    );
+    let out = parent.join("out");
+    let log = parent.join("extract.log");
+    extract_logged(&root, &out, Some(&log));
+    assert!(extract_count(&log) > 0);
+    fs::write(&log, "").unwrap();
+    update_logged(&root, &out, Some(&log));
+    assert_eq!(extract_count(&log), 0);
+    fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
+fn python_and_swift_updates_match_fresh_extract() {
+    for fixture in ["python", "swift"] {
+        let parent = scratch(&format!("cache-{fixture}"));
+        let root = parent.join("repo");
+        copy_tree(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(fixture),
+            &root,
+        );
+        let out = parent.join("out");
+        extract(&root, &out);
+        let edited = if fixture == "python" {
+            root.join("pkg/util.py")
+        } else {
+            root.join("Sources/Demo/Counter.swift")
+        };
+        let mut source = fs::read_to_string(&edited).unwrap();
+        source.push('\n');
+        fs::write(&edited, source).unwrap();
+        let updated = update(&root, &out);
+        let fresh = extract(&root, &parent.join("fresh"));
+        assert_eq!(updated, fresh, "{fixture} modify");
+        if fixture == "python" {
+            fs::write(root.join("pkg/added.py"), "VALUE = 1\n").unwrap();
+            let added = update(&root, &out);
+            let fresh_add = extract(&root, &parent.join("fresh-add"));
+            assert_eq!(added, fresh_add, "python add");
+            fs::remove_file(root.join("pkg/added.py")).unwrap();
+            let deleted = update(&root, &out);
+            let fresh_delete = extract(&root, &parent.join("fresh-delete"));
+            assert_eq!(deleted, fresh_delete, "python delete");
+        }
+        fs::remove_dir_all(parent).unwrap();
+    }
 }
 
 #[test]

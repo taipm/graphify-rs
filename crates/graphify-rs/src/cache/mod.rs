@@ -14,7 +14,8 @@ use crate::discover::Language;
 use crate::schema::{FileExtraction, GRAPHIFY_VERSION};
 
 const CACHE_SCHEMA: &str = "v1";
-const GRAMMAR_VERSIONS: &str = "rust-0.24.2-python-0.25.0-swift-0.7.6-ts-0.23.2-tsx-0.23.2";
+const GRAMMAR_VERSIONS: &str = "rust-0.24.2-python-0.25.0-swift-0.7.6";
+const EXTRACTOR_REVISION: &str = "r2";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct CacheEntry {
@@ -24,11 +25,13 @@ struct CacheEntry {
     extraction: serde_json::Value,
 }
 
-pub fn content_key(path: &str, language: Language, bytes: &[u8]) -> String {
+pub fn content_key(path: &str, language: Language, bytes: &[u8], scope: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(path.as_bytes());
     hasher.update([0]);
     hasher.update(language_name(language).as_bytes());
+    hasher.update([0]);
+    hasher.update(scope.as_bytes());
     hasher.update([0]);
     hasher.update(bytes);
     hex_digest(hasher.finalize().as_slice())
@@ -39,11 +42,12 @@ pub fn load(
     path: &str,
     language: Language,
     bytes: &[u8],
+    scope: &str,
 ) -> Option<FileExtraction> {
     if out_dir.is_symlink() {
         return None;
     }
-    let digest = content_key(path, language, bytes);
+    let digest = content_key(path, language, bytes, scope);
     let entry_path = entry_path(out_dir, &digest);
     let text = fs::read_to_string(entry_path).ok()?;
     let entry: CacheEntry = serde_json::from_str(&text).ok()?;
@@ -58,12 +62,13 @@ pub fn store(
     path: &str,
     language: Language,
     bytes: &[u8],
+    scope: &str,
     extraction: &FileExtraction,
 ) {
     if out_dir.is_symlink() {
         return;
     }
-    let digest = content_key(path, language, bytes);
+    let digest = content_key(path, language, bytes, scope);
     let Some(extraction) = record::encode(extraction) else {
         return;
     };
@@ -81,7 +86,8 @@ pub fn store(
         return;
     }
     let destination = dir.join(format!("{digest}.json"));
-    let temp = dir.join(format!(".{digest}.{}.tmp", process::id()));
+    let nonce = TEMP_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = dir.join(format!(".{digest}.{}.{nonce}.tmp", process::id()));
     let written = write_atomic(&temp, &destination, &payload);
     if written.is_err() {
         let _ = fs::remove_file(&temp);
@@ -92,8 +98,10 @@ pub fn cache_dir(out_dir: &Path) -> PathBuf {
     out_dir.join("cache").join("graphify-rs").join(namespace())
 }
 
+static TEMP_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn namespace() -> String {
-    format!("{CACHE_SCHEMA}-{GRAPHIFY_VERSION}-{GRAMMAR_VERSIONS}")
+    format!("{CACHE_SCHEMA}-{GRAPHIFY_VERSION}-{EXTRACTOR_REVISION}-{GRAMMAR_VERSIONS}")
 }
 
 fn entry_path(out_dir: &Path, digest: &str) -> PathBuf {

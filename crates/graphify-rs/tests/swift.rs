@@ -1,5 +1,4 @@
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::{env, fs, process};
 
 use graphify_rs::discover::discover;
@@ -15,49 +14,59 @@ fn kit_fixture_matches_upstream_graph() {
     let ours = serde_json::to_value(&extracted.graph).unwrap();
     let golden: Value =
         serde_json::from_str(include_str!("fixtures/swift/graph.golden.json")).unwrap();
-    let missing_nodes = diff(&ids(&golden["nodes"]), &ids(&ours["nodes"]));
-    let extra_nodes = diff(&ids(&ours["nodes"]), &ids(&golden["nodes"]));
-    let missing_edges = diff(&edges(&golden["links"]), &edges(&ours["links"]));
-    let extra_edges = diff(&edges(&ours["links"]), &edges(&golden["links"]));
+    let node_diffs = field_diffs(&golden["nodes"], &ours["nodes"], &NODE_FIELDS);
+    let edge_diffs = field_diffs(&golden["links"], &ours["links"], &EDGE_FIELDS);
     let _ = fs::remove_dir_all(&root);
     assert!(
-        missing_nodes.is_empty()
-            && extra_nodes.is_empty()
-            && missing_edges.is_empty()
-            && extra_edges.is_empty(),
-        "missing nodes {missing_nodes:?}\nextra nodes {extra_nodes:?}\nmissing edges {missing_edges:?}\nextra edges {extra_edges:?}\nwarnings {:?}",
+        node_diffs.is_empty() && edge_diffs.is_empty() && extracted.warnings.is_empty(),
+        "node diffs {node_diffs:?}\nedge diffs {edge_diffs:?}\nwarnings {:?}",
         extracted.warnings
     );
 }
 
-fn ids(nodes: &Value) -> BTreeSet<String> {
-    nodes
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|node| node["id"].as_str().unwrap().to_owned())
-        .collect()
-}
+const NODE_FIELDS: [&str; 6] = [
+    "id",
+    "label",
+    "source_file",
+    "source_location",
+    "file_type",
+    "metadata",
+];
+const EDGE_FIELDS: [&str; 8] = [
+    "source",
+    "target",
+    "relation",
+    "confidence",
+    "confidence_score",
+    "context",
+    "source_file",
+    "source_location",
+];
 
-fn edges(links: &Value) -> BTreeSet<String> {
-    links
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|edge| {
-            format!(
-                "{} {} {} {}",
-                edge["source"].as_str().unwrap(),
-                edge["target"].as_str().unwrap(),
-                edge["relation"].as_str().unwrap(),
-                edge["confidence"].as_str().unwrap()
-            )
-        })
+fn field_diffs(golden: &Value, ours: &Value, fields: &[&str]) -> Vec<String> {
+    let records = |value: &Value| {
+        let mut rows: Vec<String> = value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                fields
+                    .iter()
+                    .map(|field| format!("{field}={}", item.get(*field).unwrap_or(&Value::Null)))
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    let left = records(golden);
+    let right = records(ours);
+    left.iter()
+        .filter(|row| !right.contains(row))
+        .chain(right.iter().filter(|row| !left.contains(row)))
+        .cloned()
         .collect()
-}
-
-fn diff(left: &BTreeSet<String>, right: &BTreeSet<String>) -> Vec<String> {
-    left.difference(right).cloned().collect()
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -72,6 +81,3 @@ fn copy_tree(from: &Path, to: &Path) {
         }
     }
 }
-
-#[allow(dead_code)]
-fn _keep_pathbuf(_: PathBuf) {}

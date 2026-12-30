@@ -46,7 +46,11 @@ pub fn declare_type<'t>(
         }
         return Some(Owner {
             id,
-            name: short.to_owned(),
+            name: if qualified.is_empty() {
+                short.to_owned()
+            } else {
+                qualified
+            },
         });
     }
     let id = match parent {
@@ -54,16 +58,17 @@ pub fn declare_type<'t>(
         None => extractor.declare(name, DeclKind::Type),
     };
     let line = node_line(node);
+    let type_path = match parent {
+        Some(owner) => format!("{}.{}", owner.name, short),
+        None if qualified.is_empty() => short.to_owned(),
+        None => qualified.clone(),
+    };
     extractor.add_node(&id, name, line, true, true);
     if let Some(declared) = extractor.node_mut(&id) {
         let mut metadata = serde_json::Map::new();
         metadata.insert(
             "type_path".to_owned(),
-            serde_json::Value::String(if qualified.is_empty() {
-                name.to_owned()
-            } else {
-                qualified.clone()
-            }),
+            serde_json::Value::String(type_path.clone()),
         );
         if is_extension(node) {
             metadata.insert("swift_extension".to_owned(), serde_json::Value::Bool(true));
@@ -85,32 +90,60 @@ pub fn declare_type<'t>(
             .or_insert_with(|| (id.clone(), line));
     } else {
         extractor.bind_local(name, &id);
-        let key = if let Some(owner) = parent {
-            format!("{}.{}", owner.name, name)
-        } else if qualified.is_empty() {
-            name.to_owned()
-        } else {
-            qualified
-        };
-        extractor.paths.insert(key, id.clone());
+        extractor.paths.insert(type_path.clone(), id.clone());
     }
+    let mut first_base = true;
     for base in bases(node, extractor.source) {
         let target = extractor
             .locals
             .get(base)
             .cloned()
             .unwrap_or_else(|| extractor.shared_stub(base));
-        let relation = if inherits_base(node) {
-            "inherits"
-        } else {
-            "implements"
-        };
+        let relation = classify_base(extractor, node, base, first_base);
+        first_base = false;
         extractor.add_edge(&id, &target, relation, line, None);
     }
     Some(Owner {
         id,
-        name: short.to_owned(),
+        name: type_path,
     })
+}
+
+fn classify_base(
+    extractor: &Extractor<'_>,
+    node: Node<'_>,
+    base: &str,
+    first: bool,
+) -> &'static str {
+    if node.kind() == "protocol_declaration" {
+        return "inherits";
+    }
+    if extractor.protocols.contains(base) {
+        return "implements";
+    }
+    if extractor.classes.contains(base) {
+        return "inherits";
+    }
+    let kind = declaration_kind(node);
+    if matches!(kind, "struct" | "enum" | "extension" | "actor") {
+        return "implements";
+    }
+    if first { "inherits" } else { "implements" }
+}
+
+fn declaration_kind(node: Node<'_>) -> &str {
+    if children(node)
+        .into_iter()
+        .any(|child| child.kind() == "extension")
+    {
+        return "extension";
+    }
+    for child in children(node) {
+        if matches!(child.kind(), "class" | "struct" | "enum" | "actor") {
+            return child.kind();
+        }
+    }
+    "class"
 }
 
 pub fn declare_function<'t>(extractor: &mut Extractor<'t>, node: Node<'t>, owner: Option<&Owner>) {
@@ -152,9 +185,6 @@ pub fn declare_function<'t>(extractor: &mut Extractor<'t>, node: Node<'t>, owner
     extractor.add_node(&id, &label, line, true, false);
     if let Some(owner) = owner {
         extractor.add_edge(&owner.id, &id, "method", line, None);
-        extractor
-            .methods
-            .insert((owner.name.clone(), name.to_owned()), id.clone());
     } else {
         let file_id = extractor.file_id.clone();
         extractor.add_edge(&file_id, &id, "contains", line, None);
@@ -172,7 +202,11 @@ pub fn declare_property<'t>(extractor: &mut Extractor<'t>, node: Node<'t>, owner
         return;
     };
     let line = node_line(node);
+    let generics = crate::swift::calls::generic_names(node, extractor.source);
     for (type_name, generic) in crate::swift::calls::field_refs(node, extractor.source) {
+        if generics.contains(&type_name) {
+            continue;
+        }
         let target = extractor
             .locals
             .get(type_name)
@@ -195,11 +229,11 @@ pub fn declare_property<'t>(extractor: &mut Extractor<'t>, node: Node<'t>, owner
         }
     }
     crate::swift::types::record_property(extractor, node);
-    extractor.initializers.push((owner.id.clone(), node));
     let computed = children(node)
         .into_iter()
         .any(|child| child.kind() == "computed_property");
     if !computed {
+        extractor.initializers.push((owner.id.clone(), node));
         return;
     }
     let Some(name) = children(node).into_iter().find_map(|child| {
@@ -242,7 +276,11 @@ pub fn declare_case(extractor: &mut Extractor<'_>, node: Node<'_>, owner: Option
         if child.kind() != "enum_type_parameters" {
             continue;
         }
+        let generics = crate::swift::calls::generic_names(node, extractor.source);
         for (name, generic) in crate::swift::calls::field_refs_from(child, extractor.source) {
+            if generics.contains(&name) {
+                continue;
+            }
             let target = extractor
                 .locals
                 .get(name)
@@ -315,13 +353,6 @@ fn function_name<'t>(node: Node<'t>, source: &'t str) -> Option<&'t str> {
         .into_iter()
         .find(|child| child.kind() == "simple_identifier")
         .map(|child| text(child, source))
-}
-
-fn inherits_base(node: Node<'_>) -> bool {
-    node.kind() == "protocol_declaration"
-        || children(node)
-            .into_iter()
-            .any(|child| child.kind() == "class")
 }
 
 fn is_extension(node: Node<'_>) -> bool {
