@@ -7,7 +7,7 @@ use tree_sitter::Node;
 
 use crate::python::imports;
 use crate::python::modules::{resolve_module, under_type_checking};
-use crate::syntax::{ancestors, children, text};
+use crate::syntax::{children, text};
 
 pub fn collect(root: &Path, path: &str, source: &str, tree: Node) -> HashMap<String, String> {
     let current = root.join(path);
@@ -23,7 +23,11 @@ fn visit(
     source: &str,
     unresolved: &mut HashMap<String, String>,
 ) {
-    if node.kind() == "import_from_statement" && module_level(node) {
+    if node.kind() == "import_from_statement"
+        && node
+            .parent()
+            .is_some_and(|parent| parent.kind() == "module")
+    {
         record(node, root, current, source, unresolved);
     }
     if matches!(
@@ -62,15 +66,6 @@ fn record(
             unresolved.remove(&local);
         }
     }
-}
-
-fn module_level(node: Node) -> bool {
-    ancestors(node).all(|parent| {
-        !matches!(
-            parent.kind(),
-            "function_definition" | "class_definition" | "lambda"
-        )
-    })
 }
 
 fn stays_bound(node: Node, name: &str, source: &str) -> bool {

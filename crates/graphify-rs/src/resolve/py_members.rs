@@ -164,8 +164,10 @@ pub fn resolve(corpus: &mut FileExtraction) {
                 .flatten()
                 .filter(|target| {
                     target.as_str() == receiver
+                        || aliases.get(&caller_file).and_then(|map| map.get(*target)) == Some(&rkey)
                         || nodes.get(target.as_str()).is_some_and(|node| {
-                            node.source_file.is_empty() && node.label == receiver
+                            node.source_file.is_empty()
+                                && (node.label == receiver || fold(&node.label) == rkey)
                         })
                 })
                 .cloned()
@@ -178,7 +180,13 @@ pub fn resolve(corpus: &mut FileExtraction) {
             }
             continue;
         }
-        if let Some(target) = module_member(&contains, &reexports, modules[0], callee)
+        let target = module_member(&contains, &reexports, modules[0], callee).or_else(|| {
+            nodes
+                .get(modules[0].as_str())
+                .filter(|node| node.source_file.is_empty())
+                .map(|node| node.id.clone())
+        });
+        if let Some(target) = target
             && existing.insert((raw.caller_nid.clone(), target.clone()))
         {
             extra.push(call_edge(raw, &target, Confidence::Extracted));

@@ -330,10 +330,39 @@ fn aliased_and_relative_imports_resolve_across_files() {
     )
     .unwrap();
     let graph = corpus.extract().graph;
+    let calls: Vec<(&str, &str)> = graph
+        .links
+        .iter()
+        .filter(|edge| edge.relation == "calls")
+        .map(|edge| (edge.source.as_str(), edge.target.as_str()))
+        .collect();
+    assert_eq!(calls, [("app_run", "util_normalize")]);
+}
+
+#[test]
+fn function_body_imports_are_extracted() {
+    let corpus = Corpus::empty("body-import");
+    fs::write(
+        corpus.0.join("util.py"),
+        "def normalize(v):\n    return v\n",
+    )
+    .unwrap();
+    fs::write(
+        corpus.0.join("app.py"),
+        "def run():\n    from util import normalize\n    return normalize(1)\n",
+    )
+    .unwrap();
+    let graph = corpus.extract().graph;
     assert!(
         graph.links.iter().any(|edge| {
-            matches!(edge.relation.as_str(), "calls" | "imports" | "imports_from")
-                && (edge.target.ends_with("normalize") || edge.target.ends_with("util"))
+            edge.relation == "imports" && edge.source == "app" && edge.target == "util_normalize"
+        }),
+        "{:?}",
+        graph.links
+    );
+    assert!(
+        graph.links.iter().any(|edge| {
+            edge.relation == "calls" && edge.source == "app_run" && edge.target == "util_normalize"
         }),
         "{:?}",
         graph.links

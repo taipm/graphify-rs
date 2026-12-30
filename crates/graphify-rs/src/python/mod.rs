@@ -56,6 +56,7 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     let tree_root = tree.root_node();
     let mut extractor = Extractor::new(root, path, source, tree_root);
     extractor.walk(tree_root, None);
+    extractor.record_aliases();
     let (call_edges, raw_calls) = calls::extract(&extractor);
     let Extractor {
         mut nodes,
@@ -102,6 +103,7 @@ pub(super) struct Extractor<'t> {
     pub(super) scope_parents: HashMap<String, String>,
     pub(super) bodies: Vec<(String, Node<'t>)>,
     functions: HashMap<String, Node<'t>>,
+    pub(super) aliases: HashMap<String, String>,
 }
 
 impl<'t> Extractor<'t> {
@@ -131,6 +133,7 @@ impl<'t> Extractor<'t> {
             scope_parents: HashMap::new(),
             bodies: Vec::new(),
             functions: HashMap::new(),
+            aliases: HashMap::new(),
         };
         let name = path.rsplit('/').next().unwrap_or(path);
         extractor.add_node(&file_id, name, 1);
@@ -205,7 +208,31 @@ impl<'t> Extractor<'t> {
         id
     }
 
+    fn record_aliases(&mut self) {
+        let edges = self.edges.clone();
+        self.note_aliases(&edges);
+    }
+
+    pub(super) fn note_aliases(&mut self, edges: &[crate::schema::Edge]) {
+        for edge in edges {
+            let Some(import) = &edge.python_import else {
+                continue;
+            };
+            for (imported, local) in &import.bindings {
+                if imported != "*" && local != imported {
+                    self.aliases.insert(local.clone(), imported.clone());
+                }
+            }
+        }
+    }
+
+    pub(super) fn imported_name<'a>(&'a self, name: &'a str) -> &'a str {
+        self.aliases.get(name).map(String::as_str).unwrap_or(name)
+    }
+
     pub(super) fn named(&mut self, name: &str, line: usize) -> String {
+        let resolved = self.aliases.get(name).cloned();
+        let name = resolved.as_deref().unwrap_or(name);
         let local = make_id(&[&self.stem, name]);
         let local = ids::salted(&local, name, &self.collisions);
         if self.seen.contains(&local) {

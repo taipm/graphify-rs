@@ -60,6 +60,7 @@ struct CallResolver<'c> {
     call_edges: HashMap<(&'c str, &'c str), usize>,
     known_edges: usize,
     crates: &'c Crates,
+    unresolved: &'c std::collections::HashMap<String, std::collections::HashMap<String, String>>,
     resolved: Vec<Edge>,
     repeats: Vec<(usize, Evidence)>,
 }
@@ -104,6 +105,7 @@ impl<'c> CallResolver<'c> {
             call_edges,
             known_edges: corpus.edges.len(),
             crates,
+            unresolved: &corpus.python_unresolved,
             resolved: Vec::new(),
             repeats: Vec::new(),
         }
@@ -114,8 +116,19 @@ impl<'c> CallResolver<'c> {
         if raw_call.is_member_call || LANGUAGE_GLOBALS.contains(&callee) {
             return;
         }
+        if raw_call.indirect {
+            self.resolve_indirect(raw_call);
+            return;
+        }
         if language(&raw_call.source_file) == Some(Language::Python)
             && BUILTIN_NAMES.contains(&callee)
+        {
+            return;
+        }
+        if self
+            .unresolved
+            .get(&raw_call.source_file)
+            .is_some_and(|names| names.contains_key(callee))
         {
             return;
         }
@@ -160,8 +173,13 @@ impl<'c> CallResolver<'c> {
                 .zip(self.file_ids.get(node.source_file.as_str()).copied())
                 .is_some_and(|pair| self.imports.contains(&pair))
         };
+        let python = language(&raw_call.source_file) == Some(Language::Python);
         let (target, confidence) = if let [target] = candidates {
-            let confidence = if imported(target) {
+            let cross_file = target.source_file != raw_call.source_file;
+            if python && cross_file && !imported(target) {
+                return None;
+            }
+            let confidence = if imported(target) || (python && !cross_file) {
                 Confidence::Extracted
             } else {
                 Confidence::Inferred
@@ -175,11 +193,51 @@ impl<'c> CallResolver<'c> {
                 .collect();
             let target = match from_imports.as_slice() {
                 [target] => target,
+                _ if python => return None,
                 _ => closest(candidates, &raw_call.source_file)?,
             };
-            (target, Confidence::Inferred)
+            let confidence = if python && matches!(from_imports.as_slice(), [_]) {
+                Confidence::Extracted
+            } else {
+                Confidence::Inferred
+            };
+            (target, confidence)
         };
         (!target.source_file.is_empty()).then_some((target, confidence))
+    }
+
+    fn resolve_indirect(&mut self, raw_call: &'c RawCall) {
+        if language(&raw_call.source_file) != Some(Language::Python) {
+            return;
+        }
+        let Some(candidates) = self.by_name.get(raw_call.callee.as_str()) else {
+            return;
+        };
+        let spoken = language(&raw_call.source_file);
+        let candidates: Vec<&Node> = candidates
+            .iter()
+            .copied()
+            .filter(|node| {
+                node.callable
+                    && !node.callable_class
+                    && node.source_file != raw_call.source_file
+                    && {
+                        let defined = language(&node.source_file);
+                        spoken.is_none() || defined.is_none() || defined == spoken
+                    }
+            })
+            .collect();
+        let target = match candidates.as_slice() {
+            [target] => *target,
+            _ => return,
+        };
+        if target.id == raw_call.caller_nid {
+            return;
+        }
+        let mut edge = call_edge(raw_call, &target.id, Confidence::Inferred);
+        edge.relation = "indirect_call".to_owned();
+        edge.context = raw_call.context.clone();
+        self.resolved.push(edge);
     }
 
     fn link(&mut self, raw_call: &'c RawCall, target: &'c Node, confidence: Confidence) {

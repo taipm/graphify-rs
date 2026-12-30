@@ -39,6 +39,7 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     let stubs = stubs::collect(&corpus);
     modules::bind_imports(&mut corpus, &crates);
     stubs::rewire(&mut corpus, &stubs, &crates, root);
+    py_imports::bind(root, &mut corpus);
     calls::resolve(&mut corpus, &crates);
     let resolved = members::resolve(&corpus);
     corpus.edges.extend(resolved);

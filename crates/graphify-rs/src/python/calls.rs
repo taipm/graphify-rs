@@ -58,6 +58,7 @@ impl<'e, 't> CallWalker<'e, 't> {
         }
         if node.kind() == "call" {
             self.call(node, caller);
+            self.indirect_args(node, caller);
         }
         for child in children(node) {
             self.walk(child, caller);
@@ -71,11 +72,12 @@ impl<'e, 't> CallWalker<'e, 't> {
         let line = line(node);
         match function.kind() {
             "identifier" => {
-                let callee = text(function, self.file.source);
+                let written = text(function, self.file.source);
+                let callee = self.file.imported_name(written);
                 if BUILTIN_NAMES.contains(&callee) {
                     return;
                 }
-                if self.locals(caller).contains(callee) {
+                if self.locals(caller).contains(written) {
                     return;
                 }
                 if let Some(target) = self.lookup(caller, callee) {
@@ -164,6 +166,60 @@ impl<'e, 't> CallWalker<'e, 't> {
                 });
             }
             _ => {}
+        }
+    }
+
+    fn indirect_args(&mut self, node: Node<'t>, caller: &str) {
+        let Some(arguments) = node.child_by_field_name("arguments") else {
+            return;
+        };
+        for argument in children(arguments) {
+            let ident = if argument.kind() == "keyword_argument" {
+                argument.child_by_field_name("value")
+            } else {
+                Some(argument)
+            };
+            let Some(ident) = ident.filter(|ident| ident.kind() == "identifier") else {
+                continue;
+            };
+            let written = text(ident, self.file.source);
+            if matches!(written, "self" | "cls") || self.locals(caller).contains(written) {
+                continue;
+            }
+            let name = self.file.imported_name(written);
+            let line = line(ident);
+            if let Some(target) = self.lookup(caller, name) {
+                let callable = self
+                    .file
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == target)
+                    .is_some_and(|node| node.callable && !node.callable_class);
+                if callable && target != caller {
+                    self.edges.push(Edge {
+                        source: caller.to_owned(),
+                        target,
+                        relation: "indirect_call".to_owned(),
+                        context: Some("argument".to_owned()),
+                        confidence: Confidence::Inferred,
+                        confidence_score: Some(0.85),
+                        source_file: self.file.path.to_owned(),
+                        source_location: Some(format!("L{line}")),
+                        weight: Some(1.0),
+                        ..Edge::default()
+                    });
+                }
+            } else {
+                self.raw_calls.push(RawCall {
+                    caller_nid: caller.to_owned(),
+                    callee: name.to_owned(),
+                    indirect: true,
+                    context: Some("argument".to_owned()),
+                    source_file: self.file.path.to_owned(),
+                    source_location: Some(format!("L{line}")),
+                    ..RawCall::default()
+                });
+            }
         }
     }
 

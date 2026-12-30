@@ -6,10 +6,12 @@ use std::path::Path;
 use crate::resolve::{py_calls, py_collapse, py_imports, py_members};
 use crate::schema::FileExtraction;
 
-pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
-    py_imports::bind(root, corpus);
+pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
     py_calls::redirect_constructors(corpus);
     py_members::resolve(corpus);
+    corpus
+        .edges
+        .retain(|edge| !edge.python_body_import || edge.python_import.is_none());
     py_imports::finish(corpus);
     py_collapse::collapse(corpus);
 }

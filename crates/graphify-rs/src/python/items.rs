@@ -35,6 +35,7 @@ impl<'t> Extractor<'t> {
                     self.root,
                     &self.current,
                 );
+                self.note_aliases(&edges);
                 self.edges.extend(edges);
             }
             "class_definition" => self.class(node, parent_class),
@@ -187,6 +188,25 @@ impl<'t> Extractor<'t> {
                     self.nested(body, &id);
                     self.bodies.push((id, body));
                 }
+            } else if matches!(target.kind(), "import_statement" | "import_from_statement") {
+                let edges = crate::python::imports::extract(
+                    target,
+                    self.source,
+                    &self.file_id,
+                    self.path,
+                    self.root,
+                    &self.current,
+                );
+                self.note_aliases(&edges);
+                self.edges.extend(edges.into_iter().filter_map(|mut edge| {
+                    edge.python_import
+                        .as_ref()
+                        .is_some_and(|import| import.target_file.is_some())
+                        .then(|| {
+                            edge.python_body_import = true;
+                            edge
+                        })
+                }));
             } else {
                 self.nested(child, parent);
             }

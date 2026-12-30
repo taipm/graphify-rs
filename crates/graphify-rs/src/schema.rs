@@ -160,6 +160,8 @@ pub struct Edge {
     pub python_import: Option<PythonImport>,
     #[serde(skip)]
     pub local_alias: Option<String>,
+    #[serde(skip)]
+    pub python_body_import: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

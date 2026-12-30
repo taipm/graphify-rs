@@ -14,7 +14,7 @@ const SUPERTYPE_RELATIONS: [&str; 3] = ["inherits", "implements", "extends"];
 
 pub fn rewire(corpus: &mut FileExtraction, stubs: &[Stub], crates: &Crates, root: &Path) {
     let answers = answers(corpus, stubs, crates);
-    let aliases = alias_files(corpus);
+    let aliases = alias_files(root, corpus);
     let unresolved = corpus.python_unresolved.clone();
     let labels: HashMap<&str, &str> = corpus
         .nodes
@@ -183,30 +183,53 @@ fn blocked_annotation(
     };
     let candidates = aliases.get(&crate::ids::make_id(&[module]));
     let candidate = files.get(definition.id.as_str()).copied().unwrap_or("");
-    let _ = root;
+    let candidate_path = root.join(candidate);
+    let candidate_key = candidate_path.to_string_lossy();
     candidate.is_empty()
-        || candidates.is_none_or(|files| files.len() != 1 || !files.contains(candidate))
+        || candidates.is_none_or(|files| {
+            files.len() != 1
+                || !(files.contains(candidate) || files.contains(candidate_key.as_ref()))
+        })
 }
 
-fn alias_files(corpus: &FileExtraction) -> HashMap<String, HashSet<String>> {
+fn alias_files(root: &Path, corpus: &FileExtraction) -> HashMap<String, HashSet<String>> {
     let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
     for node in &corpus.nodes {
         if !node.source_file.ends_with(".py") || node.label != file_label(&node.source_file) {
             continue;
         }
-        let stem = crate::ids::file_stem(&node.source_file);
-        let module = if stem.ends_with("/__init__") {
-            stem.trim_end_matches("/__init__").replace('/', ".")
+        let path = root.join(&node.source_file);
+        let module_path = if path.file_name().and_then(|name| name.to_str()) == Some("__init__.py")
+        {
+            path.parent().unwrap_or(&path).to_path_buf()
         } else {
-            stem.replace('/', ".")
+            path.with_extension("")
         };
-        if module.is_empty() {
-            continue;
+        let mut roots = vec![root.to_path_buf()];
+        for ancestor in path.ancestors().skip(1) {
+            if ancestor == root {
+                break;
+            }
+            if !ancestor.join("__init__.py").is_file() {
+                roots.push(ancestor.to_path_buf());
+            }
         }
-        aliases
-            .entry(crate::ids::make_id(&[&module]))
-            .or_default()
-            .insert(node.source_file.clone());
+        for candidate_root in roots {
+            let Ok(relative) = module_path.strip_prefix(&candidate_root) else {
+                continue;
+            };
+            let parts: Vec<&str> = relative
+                .components()
+                .filter_map(|part| part.as_os_str().to_str())
+                .collect();
+            if parts.is_empty() || parts.iter().any(|part| !crate::syntax::is_identifier(part)) {
+                continue;
+            }
+            aliases
+                .entry(crate::ids::make_id(&[&parts.join(".")]))
+                .or_default()
+                .insert(path.to_string_lossy().into_owned());
+        }
     }
     aliases
 }
