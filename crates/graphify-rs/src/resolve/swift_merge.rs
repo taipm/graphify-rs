@@ -12,6 +12,7 @@ pub fn merge(corpus: &mut FileExtraction) {
         .map(|node| node.id.clone())
         .collect();
     if extensions.is_empty() {
+        collapse_shadowed_contains(corpus);
         strip_marks(corpus);
         return;
     }
@@ -29,6 +30,11 @@ pub fn merge(corpus: &mut FileExtraction) {
         if !node.source_file.ends_with(".swift") || !contained.contains(node.id.as_str()) {
             continue;
         }
+        if node.label.contains('.')
+            || crate::builtins::LANGUAGE_GLOBALS.contains(&node.label.as_str())
+        {
+            continue;
+        }
         canonical
             .entry(node.label.clone())
             .or_default()
@@ -39,13 +45,15 @@ pub fn merge(corpus: &mut FileExtraction) {
         if !extensions.contains(&node.id) {
             continue;
         }
-        if let Some(ids) = canonical.get(&node.label)
+        let label = extension_label(node);
+        if let Some(ids) = canonical.get(&label)
             && let [target] = ids.as_slice()
         {
             rewrite.insert(node.id.clone(), target.clone());
         }
     }
     if rewrite.is_empty() {
+        collapse_shadowed_contains(corpus);
         strip_marks(corpus);
         return;
     }
@@ -59,7 +67,30 @@ pub fn merge(corpus: &mut FileExtraction) {
     }
     corpus.nodes.retain(|node| !rewrite.contains_key(&node.id));
     corpus.edges.retain(|edge| edge.source != edge.target);
+    collapse_shadowed_contains(corpus);
     strip_marks(corpus);
+}
+
+fn collapse_shadowed_contains(corpus: &mut FileExtraction) {
+    let methods: HashSet<(String, String)> = corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation == "method")
+        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .collect();
+    corpus.edges.retain(|edge| {
+        edge.relation != "contains"
+            || !methods.contains(&(edge.source.clone(), edge.target.clone()))
+    });
+}
+
+fn extension_label(node: &crate::schema::Node) -> String {
+    node.metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("swift_extension_label"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(node.label.as_str())
+        .to_owned()
 }
 
 fn marked(node: &crate::schema::Node, key: &str) -> bool {
@@ -76,6 +107,7 @@ fn strip_marks(corpus: &mut FileExtraction) {
             continue;
         };
         metadata.remove("swift_extension");
+        metadata.remove("swift_extension_label");
         metadata.remove("swift_protocol");
         if metadata.is_empty() {
             node.metadata = None;

@@ -50,9 +50,9 @@ pub enum Origin {
 pub struct Node {
     pub id: String,
     pub label: String,
-    #[serde(rename = "_callable", skip_serializing_if = "Not::not")]
+    #[serde(rename = "_callable", default, skip_serializing_if = "Not::not")]
     pub callable: bool,
-    #[serde(rename = "_callable_class", skip_serializing_if = "Not::not")]
+    #[serde(rename = "_callable_class", default, skip_serializing_if = "Not::not")]
     pub callable_class: bool,
     #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
@@ -65,7 +65,7 @@ pub struct Node {
     pub rust_impl_key: Option<String>,
     #[serde(rename = "_rust_ret", skip_serializing_if = "Option::is_none")]
     pub rust_ret: Option<String>,
-    #[serde(skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub external: bool,
     pub file_type: FileType,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,7 +134,7 @@ pub struct Edge {
         skip_serializing_if = "Option::is_none"
     )]
     pub rust_use_path: Option<RustUsePath>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_seen: Vec<Evidence>,
     pub confidence: Confidence,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,7 +144,7 @@ pub struct Edge {
     pub source_file: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_location: Option<String>,
-    #[serde(skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub type_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,

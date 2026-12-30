@@ -60,8 +60,12 @@ pub(super) struct Extractor<'t> {
     node_index: HashMap<String, usize>,
     pub edges: Vec<Edge>,
     pub locals: HashMap<String, String>,
+    ambiguous: HashSet<String>,
+    pub paths: HashMap<String, String>,
+    pub extensions: HashMap<String, (String, usize)>,
     pub methods: HashMap<(String, String), String>,
     pub bodies: Vec<Body<'t>>,
+    pub initializers: Vec<(String, Node<'t>)>,
     pub raw_calls: Vec<schema::RawCall>,
 }
 
@@ -80,8 +84,12 @@ impl<'t> Extractor<'t> {
             node_index: HashMap::new(),
             edges: Vec::new(),
             locals: HashMap::new(),
+            ambiguous: HashSet::new(),
+            paths: HashMap::new(),
+            extensions: HashMap::new(),
             methods: HashMap::new(),
             bodies: Vec::new(),
+            initializers: Vec::new(),
             raw_calls: Vec::new(),
         };
         let name = path.rsplit('/').next().unwrap_or(path);
@@ -194,6 +202,20 @@ impl<'t> Extractor<'t> {
         id
     }
 
+    pub fn bind_local(&mut self, name: &str, id: &str) {
+        if self.ambiguous.contains(name) {
+            return;
+        }
+        if let Some(existing) = self.locals.get(name)
+            && existing != id
+        {
+            self.locals.remove(name);
+            self.ambiguous.insert(name.to_owned());
+            return;
+        }
+        self.locals.insert(name.to_owned(), id.to_owned());
+    }
+
     pub fn named(&mut self, name: &str) -> String {
         if let Some(local) = self.locals.get(name) {
             return local.clone();
@@ -202,6 +224,9 @@ impl<'t> Extractor<'t> {
             return id.clone();
         }
         let id = make_id(&[name]);
+        if self.node_mut(&id).is_some() {
+            return id;
+        }
         self.insert(schema::Node {
             id: id.clone(),
             label: name.to_owned(),
@@ -210,6 +235,12 @@ impl<'t> Extractor<'t> {
             ..schema::Node::default()
         });
         id
+    }
+
+    pub fn type_path(node: Node<'t>, source: &'t str) -> Vec<&'t str> {
+        let mut parts = Vec::new();
+        collect_type_path(node, source, &mut parts);
+        parts
     }
 
     pub fn type_name(node: Node<'t>, source: &'t str) -> Option<&'t str> {
@@ -233,6 +264,18 @@ impl<'t> Extractor<'t> {
                 None
             }
         })
+    }
+}
+
+fn collect_type_path<'t>(node: Node<'t>, source: &'t str, parts: &mut Vec<&'t str>) {
+    if node.kind() == "type_identifier" {
+        parts.push(text(node, source));
+        return;
+    }
+    for child in children(node) {
+        if matches!(child.kind(), "user_type" | "type_identifier") {
+            collect_type_path(child, source, parts);
+        }
     }
 }
 
