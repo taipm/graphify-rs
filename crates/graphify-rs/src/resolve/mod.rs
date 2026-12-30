@@ -34,6 +34,7 @@ mod ts_lookup;
 pub(crate) mod ts_members;
 pub(crate) mod ts_ops;
 pub(crate) mod ts_parse;
+mod ts_props;
 mod ts_reexport;
 mod ts_resolve_index;
 mod typescript;

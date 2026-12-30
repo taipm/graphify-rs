@@ -18,7 +18,7 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
     corpus
         .raw_calls
         .retain(|call| !(is_js_ts(&call.source_file) && call.is_member_call));
-    let index = MemberIndex::new(root, corpus);
+    let index = MemberIndex::new(root, corpus, &pending);
     let extra: Vec<Edge> = pending
         .par_iter()
         .filter_map(|call| resolve_member(&index, call))
@@ -63,7 +63,7 @@ fn resolve_member(index: &MemberIndex, call: &crate::schema::RawCall) -> Option<
     }
     if index.typed_scope(call)
         && let Some(type_name) = call.receiver_type.as_deref()
-        && let Some(type_id) = index.visible_type(&call.source_file, type_name)
+        && let Some(type_id) = index.receiver_type_id(call, type_name)
         && let Some(target) = index
             .shared
             .methods
@@ -86,10 +86,11 @@ struct MemberIndex {
     imported_symbols: HashSet<(String, String)>,
     imported_files: HashMap<String, HashSet<String>>,
     namespaces: HashMap<(String, String), String>,
+    properties: crate::resolve::ts_props::PropertyIndex,
 }
 
 impl MemberIndex {
-    fn new(_root: &Path, corpus: &FileExtraction) -> Self {
+    fn new(root: &Path, corpus: &FileExtraction, pending: &[crate::schema::RawCall]) -> Self {
         let shared = crate::resolve::ts_resolve_index::current(corpus);
         let labels: HashMap<&str, (&str, &str, bool, bool)> = shared
             .nodes
@@ -179,7 +180,25 @@ impl MemberIndex {
             imported_symbols,
             imported_files,
             namespaces: namespace_imports(),
+            properties: crate::resolve::ts_props::PropertyIndex::new(root, corpus, pending),
         }
+    }
+
+    fn receiver_type_id(&self, call: &crate::schema::RawCall, type_name: &str) -> Option<String> {
+        let receiver = call.receiver.as_deref().unwrap_or("");
+        if receiver.contains('.') && !receiver.starts_with("this.") {
+            let walked = self
+                .properties
+                .walk(&call.source_file, type_name, receiver)?;
+            return self.visible_type(&call.source_file, type_label(self, &walked).as_deref()?);
+        }
+        if receiver.starts_with("this.") && receiver.matches('.').count() > 1 {
+            let walked = self
+                .properties
+                .walk(&call.source_file, type_name, receiver)?;
+            return self.visible_type(&call.source_file, type_label(self, &walked).as_deref()?);
+        }
+        self.visible_type(&call.source_file, type_name)
     }
 
     fn class_in_file(&self, path: &str, name: &str) -> Option<String> {
@@ -302,6 +321,10 @@ fn namespace_imports() -> HashMap<(String, String), String> {
         .filter(|((found, _, _), _)| *found == generation)
         .map(|((_, path, local), module)| ((path.clone(), local.clone()), module.clone()))
         .collect()
+}
+
+fn type_label(index: &MemberIndex, id: &str) -> Option<String> {
+    index.shared.node(id).map(|node| node.label.to_string())
 }
 
 fn file_label(path: &str) -> &str {
