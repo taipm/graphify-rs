@@ -9,6 +9,7 @@ use crate::python::modules::is_package_dir;
 use crate::python::names::STDLIB_MODULES;
 use crate::resolve::paths::{file_name, parent};
 use crate::schema::{Edge, FileExtraction, Node};
+use std::sync::Arc;
 
 pub fn bind(root: &Path, corpus: &mut FileExtraction) {
     suppress_ambiguous(root, corpus);
@@ -48,12 +49,12 @@ fn suppress_ambiguous(root: &Path, corpus: &mut FileExtraction) {
             continue;
         }
         if ambiguous.contains(&make_id(&[&import.module])) {
-            edge.target = make_id(&[
+            edge.target = Arc::from(make_id(&[
                 "ambiguous_python_import",
                 &edge.source_file,
                 edge.source_location.as_deref().unwrap_or(""),
                 &import.module,
-            ]);
+            ]));
         }
     }
 }
@@ -71,14 +72,14 @@ fn stamp_plain(edge: &mut Edge) {
 fn module_aliases(root: &Path, corpus: &FileExtraction) -> HashMap<String, HashSet<String>> {
     let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
     for node in &corpus.nodes {
-        if !is_python(&node.source_file) || node.label != file_name(&node.source_file) {
+        if !is_python(&node.source_file) || node.label.as_ref() != file_name(&node.source_file) {
             continue;
         }
         if let Some(module) = module_name(&node.source_file) {
             aliases
                 .entry(make_id(&[&module]))
                 .or_default()
-                .insert(node.source_file.clone());
+                .insert(node.source_file.to_string());
         }
         let _ = root;
     }
@@ -97,7 +98,7 @@ fn module_name(path: &str) -> Option<String> {
 }
 
 fn repoint_packages(root: &Path, corpus: &mut FileExtraction) {
-    let node_ids: HashSet<&str> = corpus.nodes.iter().map(|node| node.id.as_str()).collect();
+    let node_ids: HashSet<&str> = corpus.nodes.iter().map(|node| node.id.as_ref()).collect();
     let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
     for node in file_nodes(&corpus.nodes) {
         let parts: Vec<&str> = node.source_file.split('/').collect();
@@ -118,10 +119,16 @@ fn repoint_packages(root: &Path, corpus: &mut FileExtraction) {
             continue;
         }
         let alias = make_id(&[&file_stem(&module_parts.join("/"))]);
-        aliases.entry(alias).or_default().insert(node.id.clone());
+        aliases
+            .entry(alias)
+            .or_default()
+            .insert(node.id.to_string());
         if file_name(&node.source_file).starts_with("__init__") && module_parts.len() > 1 {
             let package = make_id(&[&module_parts[..module_parts.len() - 1].join("/")]);
-            aliases.entry(package).or_default().insert(node.id.clone());
+            aliases
+                .entry(package)
+                .or_default()
+                .insert(node.id.to_string());
         }
     }
     let alias_map: HashMap<String, String> = aliases
@@ -131,10 +138,10 @@ fn repoint_packages(root: &Path, corpus: &mut FileExtraction) {
         .collect();
     for edge in &mut corpus.edges {
         if is_python(&edge.source_file)
-            && matches!(edge.relation.as_str(), "imports" | "imports_from")
-            && let Some(target) = alias_map.get(&edge.target)
+            && matches!(edge.relation.as_ref(), "imports" | "imports_from")
+            && let Some(target) = alias_map.get(edge.target.as_ref())
         {
-            edge.target.clone_from(target);
+            edge.target = Arc::from(target.as_str());
         }
     }
 }
@@ -156,30 +163,30 @@ fn repoint_siblings(root: &Path, corpus: &mut FileExtraction) {
             .or_default()
             .entry(make_id(&[&stem]))
             .or_default()
-            .insert(node.id.clone());
+            .insert(node.id.to_string());
     }
     for edge in &mut corpus.edges {
         if !is_python(&edge.source_file)
-            || !matches!(edge.relation.as_str(), "imports" | "imports_from")
+            || !matches!(edge.relation.as_ref(), "imports" | "imports_from")
         {
             continue;
         }
         let directory = parent(&edge.source_file).unwrap_or("");
         if let Some(target) = siblings
             .get(directory)
-            .and_then(|map| map.get(&edge.target))
+            .and_then(|map| map.get(edge.target.as_ref()))
             .filter(|files| files.len() == 1)
             .and_then(|files| files.iter().next())
-            && target != &edge.source
+            && target != edge.source.as_ref()
         {
-            edge.target.clone_from(target);
+            edge.target = Arc::from(target.as_str());
         }
     }
 }
 
 fn bind_file_targets(corpus: &mut FileExtraction) {
     let files: HashMap<&str, &str> = file_nodes(&corpus.nodes)
-        .map(|node| (node.source_file.as_str(), node.id.as_str()))
+        .map(|node| (node.source_file.as_ref(), node.id.as_ref()))
         .collect();
     for edge in &mut corpus.edges {
         if let Some(target_file) = edge
@@ -188,7 +195,7 @@ fn bind_file_targets(corpus: &mut FileExtraction) {
             .and_then(|import| import.target_file.as_deref())
             && let Some(id) = files.get(target_file)
         {
-            edge.target = (*id).to_owned();
+            edge.target = Arc::from(*id);
         }
     }
 }
@@ -196,11 +203,11 @@ fn bind_file_targets(corpus: &mut FileExtraction) {
 fn symbol_imports(corpus: &mut FileExtraction) {
     let symbols = top_level_symbols(&corpus.nodes);
     let file_of: HashMap<&str, &str> = file_nodes(&corpus.nodes)
-        .map(|node| (node.id.as_str(), node.source_file.as_str()))
+        .map(|node| (node.id.as_ref(), node.source_file.as_ref()))
         .collect();
     let mut extra = Vec::new();
     for edge in &corpus.edges {
-        if edge.relation != "imports_from" {
+        if edge.relation.as_ref() != "imports_from" {
             continue;
         }
         let Some(import) = &edge.python_import else {
@@ -209,7 +216,7 @@ fn symbol_imports(corpus: &mut FileExtraction) {
         let Some(target_file) = import
             .target_file
             .as_deref()
-            .or_else(|| file_of.get(edge.target.as_str()).copied())
+            .or_else(|| file_of.get(edge.target.as_ref()).copied())
         else {
             continue;
         };
@@ -221,7 +228,7 @@ fn symbol_imports(corpus: &mut FileExtraction) {
                 extra.push(Edge {
                     source: edge.source.clone(),
                     target: symbol.clone(),
-                    relation: "imports".to_owned(),
+                    relation: Arc::from("imports".to_owned()),
                     context: Some("import".to_owned()),
                     source_file: edge.source_file.clone(),
                     source_location: edge.source_location.clone(),
@@ -248,7 +255,7 @@ fn reexports(corpus: &mut FileExtraction) {
             import.module.starts_with('.')
                 && import.bindings.iter().any(|(imported, _)| imported != "*")
         });
-        if edge.relation != "imports_from"
+        if edge.relation.as_ref() != "imports_from"
             || !file_name(&edge.source_file).starts_with("__init__")
             || !named_relative
         {
@@ -257,7 +264,7 @@ fn reexports(corpus: &mut FileExtraction) {
         extra.push(Edge {
             source: edge.source.clone(),
             target: edge.target.clone(),
-            relation: "re_exports".to_owned(),
+            relation: Arc::from("re_exports".to_owned()),
             context: Some("export".to_owned()),
             source_file: edge.source_file.clone(),
             source_location: edge.source_location.clone(),
@@ -269,14 +276,14 @@ fn reexports(corpus: &mut FileExtraction) {
     corpus.edges.extend(extra);
 }
 
-fn top_level_symbols(nodes: &[Node]) -> HashMap<(&str, &str), String> {
+fn top_level_symbols(nodes: &[Node]) -> HashMap<(&str, &str), Arc<str>> {
     let mut symbols = HashMap::new();
     for node in nodes {
         if node.source_file.is_empty() || node.label.starts_with('.') || is_file(node) {
             continue;
         }
         let name = node.label.trim_end_matches("()");
-        symbols.insert((node.source_file.as_str(), name), node.id.clone());
+        symbols.insert((node.source_file.as_ref(), name), node.id.clone());
     }
     symbols
 }
@@ -286,7 +293,7 @@ fn file_nodes(nodes: &[Node]) -> impl Iterator<Item = &Node> {
 }
 
 fn is_file(node: &Node) -> bool {
-    is_python(&node.source_file) && node.label == file_name(&node.source_file)
+    is_python(&node.source_file) && node.label.as_ref() == file_name(&node.source_file)
 }
 
 fn is_python(path: &str) -> bool {

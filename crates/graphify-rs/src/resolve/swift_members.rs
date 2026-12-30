@@ -10,7 +10,7 @@ pub fn resolve(corpus: &mut FileExtraction) {
     let mut existing: HashSet<(String, String)> = corpus
         .edges
         .iter()
-        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .map(|edge| (edge.source.to_string(), edge.target.to_string()))
         .collect();
     let mut edges = Vec::new();
     for raw in &corpus.raw_calls {
@@ -36,7 +36,7 @@ pub fn resolve(corpus: &mut FileExtraction) {
         } else {
             continue;
         };
-        if crate::builtins::LANGUAGE_GLOBALS.contains(&type_name.as_str()) {
+        if crate::builtins::LANGUAGE_GLOBALS.contains(&type_name.as_ref()) {
             continue;
         }
         let definitions = index.scoped(&type_name, &raw.caller_nid);
@@ -51,15 +51,15 @@ pub fn resolve(corpus: &mut FileExtraction) {
             Some(method) => (method, "calls"),
             None => (type_id.clone(), "references"),
         };
-        if (target == raw.caller_nid && receiver != "self")
-            || !existing.insert((raw.caller_nid.clone(), target.clone()))
+        if (target == raw.caller_nid.as_ref() && receiver != "self")
+            || !existing.insert((raw.caller_nid.to_string(), target.clone()))
         {
             continue;
         }
         edges.push(Edge {
             source: raw.caller_nid.clone(),
-            target,
-            relation: relation.to_owned(),
+            target: target.into(),
+            relation: relation.into(),
             context: Some("call".to_owned()),
             confidence: if qualified {
                 Confidence::Extracted
@@ -91,35 +91,38 @@ fn promote_explicit_same_file(corpus: &mut FileExtraction) {
         .filter_map(|raw| {
             raw.source_location
                 .clone()
-                .map(|location| (raw.caller_nid.clone(), location))
+                .map(|location| (raw.caller_nid.to_string(), location))
         })
         .collect();
     let files: HashMap<String, String> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.clone(), node.source_file.clone()))
+        .map(|node| (node.id.to_string(), node.source_file.to_string()))
         .collect();
     let members: HashSet<String> = corpus
         .nodes
         .iter()
         .filter(|node| node.label.starts_with('.') || node.label.ends_with("()"))
-        .map(|node| node.id.clone())
+        .map(|node| node.id.to_string())
         .collect();
     for edge in &mut corpus.edges {
-        if edge.relation != "calls" || !edge.source_file.ends_with(".swift") {
+        if edge.relation.as_ref() != "calls" || !edge.source_file.ends_with(".swift") {
             continue;
         }
         let Some(location) = edge.source_location.clone() else {
             continue;
         };
-        if !explicit.contains(&(edge.source.clone(), location)) {
+        if !explicit.contains(&(edge.source.to_string(), location)) {
             continue;
         }
         let same_file = files
-            .get(&edge.source)
-            .zip(files.get(&edge.target))
+            .get(edge.source.as_ref())
+            .zip(files.get(edge.target.as_ref()))
             .is_some_and(|(left, right)| !left.is_empty() && left == right);
-        if same_file && members.contains(&edge.source) && members.contains(&edge.target) {
+        if same_file
+            && members.contains(edge.source.as_ref())
+            && members.contains(edge.target.as_ref())
+        {
             edge.confidence = Confidence::Extracted;
             edge.confidence_score = Some(1.0);
         }
@@ -127,15 +130,23 @@ fn promote_explicit_same_file(corpus: &mut FileExtraction) {
 }
 
 fn resolve_bare(corpus: &mut FileExtraction) {
+    let nodes_by_id: HashMap<&str, &crate::schema::Node> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_ref(), node))
+        .collect();
     let methods: HashMap<(String, String), String> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "method")
+        .filter(|edge| edge.relation.as_ref() == "method")
         .filter_map(|edge| {
-            let method = corpus.nodes.iter().find(|node| node.id == edge.target)?;
-            let owner = corpus.nodes.iter().find(|node| node.id == edge.source)?;
+            let method = nodes_by_id.get(edge.target.as_ref()).copied()?;
+            let owner = nodes_by_id.get(edge.source.as_ref()).copied()?;
             let name = method.label.trim_start_matches('.').trim_end_matches("()");
-            Some(((owner.label.clone(), name.to_owned()), method.id.clone()))
+            Some((
+                (owner.label.to_string(), name.to_owned()),
+                method.id.to_string(),
+            ))
         })
         .collect();
     let functions: HashMap<(String, String), String> = corpus
@@ -145,10 +156,10 @@ fn resolve_bare(corpus: &mut FileExtraction) {
         .map(|node| {
             (
                 (
-                    node.source_file.clone(),
+                    node.source_file.to_string(),
                     node.label.trim_end_matches("()").to_owned(),
                 ),
-                node.id.clone(),
+                node.id.to_string(),
             )
         })
         .collect();
@@ -158,24 +169,26 @@ fn resolve_bare(corpus: &mut FileExtraction) {
             continue;
         }
         let target = self_owner(corpus, &raw.caller_nid)
-            .and_then(|owner| methods.get(&(owner, raw.callee.clone())).cloned())
+            .and_then(|owner| methods.get(&(owner, raw.callee.to_string())).cloned())
             .or_else(|| {
                 functions
-                    .get(&(raw.source_file.clone(), raw.callee.clone()))
+                    .get(&(raw.source_file.to_string(), raw.callee.to_string()))
                     .cloned()
             });
         let Some(target) = target else {
             continue;
         };
         if corpus.edges.iter().any(|edge| {
-            edge.source == raw.caller_nid && edge.target == target && edge.relation == "calls"
+            edge.source == raw.caller_nid
+                && edge.target.as_ref() == target
+                && edge.relation.as_ref() == "calls"
         }) {
             continue;
         }
         edges.push(Edge {
             source: raw.caller_nid.clone(),
-            target,
-            relation: "calls".to_owned(),
+            target: target.into(),
+            relation: "calls".into(),
             context: Some("call".to_owned()),
             confidence: Confidence::Extracted,
             confidence_score: Some(1.0),
@@ -194,42 +207,46 @@ fn drop_unimported_stubs(corpus: &mut FileExtraction) {
         .iter()
         .filter(|node| {
             !node.source_file.is_empty()
-                && node.label == node.source_file.rsplit('/').next().unwrap_or("")
+                && node.label.as_ref() == node.source_file.rsplit('/').next().unwrap_or("")
         })
-        .map(|node| (node.source_file.clone(), node.id.clone()))
+        .map(|node| (node.source_file.to_string(), node.id.to_string()))
         .collect();
     let node_file: HashMap<String, String> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.clone(), node.source_file.clone()))
+        .map(|node| (node.id.to_string(), node.source_file.to_string()))
         .collect();
     let imports: HashSet<(String, String)> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "imports" || edge.relation == "imports_from")
-        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .filter(|edge| {
+            edge.relation.as_ref() == "imports" || edge.relation.as_ref() == "imports_from"
+        })
+        .map(|edge| (edge.source.to_string(), edge.target.to_string()))
         .collect();
     let blocked: HashSet<(String, String, String)> = corpus
         .raw_calls
         .iter()
         .filter(|raw| raw.via_stub && !raw.is_member_call && raw.source_file.ends_with(".swift"))
         .filter(|raw| {
-            let Some(file) = files.get(&raw.source_file) else {
+            let Some(file) = files.get(raw.source_file.as_ref()) else {
                 return true;
             };
             let imported = corpus.nodes.iter().any(|node| {
                 node.label == raw.callee
-                    && (imports.contains(&(file.clone(), node.id.clone()))
-                        || files.get(&node.source_file).is_some_and(|target_file| {
-                            imports.contains(&(file.clone(), target_file.clone()))
-                        }))
+                    && (imports.contains(&(file.clone(), node.id.to_string()))
+                        || files
+                            .get(node.source_file.as_ref())
+                            .is_some_and(|target_file| {
+                                imports.contains(&(file.clone(), target_file.clone()))
+                            }))
             });
             !imported
         })
         .map(|raw| {
             (
-                raw.caller_nid.clone(),
-                raw.callee.clone(),
+                raw.caller_nid.to_string(),
+                raw.callee.to_string(),
                 raw.source_location.clone().unwrap_or_default(),
             )
         })
@@ -237,89 +254,90 @@ fn drop_unimported_stubs(corpus: &mut FileExtraction) {
     let labels: HashMap<String, String> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.clone(), node.label.clone()))
+        .map(|node| (node.id.to_string(), node.label.to_string()))
         .collect();
     corpus.edges.retain(|edge| {
-        if edge.relation != "calls" || !edge.source_file.ends_with(".swift") {
+        if edge.relation.as_ref() != "calls" || !edge.source_file.ends_with(".swift") {
             return true;
         }
-        let Some(label) = labels.get(&edge.target) else {
+        let Some(label) = labels.get(edge.target.as_ref()) else {
             return true;
         };
         let location = edge.source_location.clone().unwrap_or_default();
-        !blocked.contains(&(edge.source.clone(), label.clone(), location))
+        !blocked.contains(&(edge.source.to_string(), label.clone(), location))
             || node_file
-                .get(&edge.target)
-                .is_some_and(|file| file == &edge.source_file)
+                .get(edge.target.as_ref())
+                .is_some_and(|file| file.as_str() == edge.source_file.as_ref())
     });
 }
 
 fn drop_owner_constructor_calls(corpus: &mut FileExtraction) {
     let mut owner = HashMap::new();
     for edge in &corpus.edges {
-        if edge.relation == "method" {
-            owner.insert(edge.target.clone(), edge.source.clone());
+        if edge.relation.as_ref() == "method" {
+            owner.insert(edge.target.to_string(), edge.source.to_string());
         }
     }
-    corpus
-        .edges
-        .retain(|edge| edge.relation != "calls" || owner.get(&edge.source) != Some(&edge.target));
+    corpus.edges.retain(|edge| {
+        edge.relation.as_ref() != "calls"
+            || owner.get(edge.source.as_ref()) != Some(&edge.target.to_string())
+    });
 }
 
 fn rewire_unique_types(corpus: &mut FileExtraction) {
     let contained: HashSet<&str> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "contains" || edge.relation == "method")
-        .map(|edge| edge.target.as_str())
+        .filter(|edge| edge.relation.as_ref() == "contains" || edge.relation.as_ref() == "method")
+        .map(|edge| edge.target.as_ref())
         .collect();
     let mut types: HashMap<String, Vec<String>> = HashMap::new();
     for node in &corpus.nodes {
         if node.source_file.ends_with(".swift")
-            && contained.contains(node.id.as_str())
+            && contained.contains(node.id.as_ref())
             && !node.label.starts_with('.')
             && !node.label.ends_with("()")
             && !node.label.ends_with(".swift")
         {
             types
-                .entry(node.label.clone())
+                .entry(node.label.to_string())
                 .or_default()
-                .push(node.id.clone());
+                .push(node.id.to_string());
         }
     }
     let stubs: HashMap<String, String> = corpus
         .nodes
         .iter()
         .filter(|node| node.source_file.is_empty())
-        .map(|node| (node.id.clone(), node.label.clone()))
+        .map(|node| (node.id.to_string(), node.label.to_string()))
         .collect();
     for edge in &mut corpus.edges {
         if !matches!(
-            edge.relation.as_str(),
+            edge.relation.as_ref(),
             "references" | "implements" | "inherits"
         ) {
             continue;
         }
-        let Some(label) = stubs.get(&edge.target) else {
+        let Some(label) = stubs.get(edge.target.as_ref()) else {
             continue;
         };
         let Some(ids) = types.get(label) else {
             continue;
         };
         if let [target] = ids.as_slice() {
-            edge.target.clone_from(target);
+            edge.target = target.as_str().into();
         }
     }
 }
 
 fn self_owner(corpus: &FileExtraction, caller: &str) -> Option<String> {
     corpus.edges.iter().find_map(|edge| {
-        (edge.relation == "method" && edge.target == caller).then(|| {
+        (edge.relation.as_ref() == "method" && edge.target.as_ref() == caller).then(|| {
             corpus
                 .nodes
                 .iter()
                 .find(|node| node.id == edge.source)
-                .map(|node| node.label.clone())
+                .map(|node| node.label.to_string())
                 .unwrap_or_default()
         })
     })
@@ -328,13 +346,13 @@ fn self_owner(corpus: &FileExtraction, caller: &str) -> Option<String> {
 fn collapse_references(corpus: &mut FileExtraction) {
     let mut specific = HashSet::new();
     for edge in &corpus.edges {
-        if edge.relation != "references" && edge.source_file.ends_with(".swift") {
-            specific.insert((edge.source.clone(), edge.target.clone()));
+        if edge.relation.as_ref() != "references" && edge.source_file.ends_with(".swift") {
+            specific.insert((edge.source.to_string(), edge.target.to_string()));
         }
     }
     corpus.edges.retain(|edge| {
-        edge.relation != "references"
+        edge.relation.as_ref() != "references"
             || !edge.source_file.ends_with(".swift")
-            || !specific.contains(&(edge.source.clone(), edge.target.clone()))
+            || !specific.contains(&(edge.source.to_string(), edge.target.to_string()))
     });
 }

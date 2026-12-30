@@ -10,6 +10,8 @@ use crate::resolve::crates::Crates;
 use crate::resolve::paths::{file_name, language};
 use crate::resolve::proximity::closest;
 use crate::resolve::scope::functions_in_module;
+use std::sync::Arc;
+
 use crate::schema::{
     Confidence, Edge, Evidence, FileExtraction, FileType, Node, RawCall, RustUseKind,
 };
@@ -33,8 +35,8 @@ pub fn resolve(corpus: &mut FileExtraction, crates: &Crates) {
 pub fn call_edge(raw_call: &RawCall, target: &str, confidence: Confidence) -> Edge {
     Edge {
         source: raw_call.caller_nid.clone(),
-        target: target.to_owned(),
-        relation: "calls".to_owned(),
+        target: Arc::from(target.to_owned()),
+        relation: Arc::from("calls".to_owned()),
         context: Some("call".to_owned()),
         confidence,
         confidence_score: Some(score(confidence)),
@@ -76,10 +78,10 @@ impl<'c> CallResolver<'c> {
             if !name.is_empty() && node.file_type != FileType::Rationale {
                 by_name.entry(name).or_default().push(node);
             }
-            if !node.source_file.is_empty() && node.label == file_name(&node.source_file) {
+            if !node.source_file.is_empty() && node.label.as_ref() == file_name(&node.source_file) {
                 file_ids
-                    .entry(node.source_file.as_str())
-                    .or_insert(node.id.as_str());
+                    .entry(node.source_file.as_ref())
+                    .or_insert(node.id.as_ref());
             }
         }
         let mut imports = HashSet::new();
@@ -88,22 +90,22 @@ impl<'c> CallResolver<'c> {
         let mut call_like = HashSet::new();
         let mut call_edges = HashMap::new();
         for (index, edge) in corpus.edges.iter().enumerate() {
-            let pair = (edge.source.as_str(), edge.target.as_str());
+            let pair = (edge.source.as_ref(), edge.target.as_ref());
             linked.insert(pair);
-            if matches!(edge.relation.as_str(), "calls" | "indirect_call") {
+            if matches!(edge.relation.as_ref(), "calls" | "indirect_call") {
                 call_like.insert(pair);
             }
-            if edge.relation == "calls" {
+            if edge.relation.as_ref() == "calls" {
                 call_edges.entry(pair).or_insert(index);
             }
-            if edge.relation == "imports" {
+            if edge.relation.as_ref() == "imports" {
                 symbols.insert(pair);
             }
             let binding = edge
                 .rust_use
                 .as_ref()
                 .is_some_and(|import| import.kind == RustUseKind::Binding);
-            if edge.relation == "imports_from" && !binding {
+            if edge.relation.as_ref() == "imports_from" && !binding {
                 imports.insert(pair);
             }
         }
@@ -124,7 +126,7 @@ impl<'c> CallResolver<'c> {
     }
 
     fn resolve(&mut self, raw_call: &'c RawCall) {
-        let callee = raw_call.callee.as_str();
+        let callee = raw_call.callee.as_ref();
         if raw_call.is_member_call || LANGUAGE_GLOBALS.contains(&callee) {
             return;
         }
@@ -141,7 +143,7 @@ impl<'c> CallResolver<'c> {
         if !raw_call.indirect
             && self
                 .unresolved
-                .get(&raw_call.source_file)
+                .get(raw_call.source_file.as_ref())
                 .is_some_and(|names| names.contains_key(local) || names.contains_key(callee))
         {
             return;
@@ -174,7 +176,7 @@ impl<'c> CallResolver<'c> {
                 raw_call
                     .python_import_file
                     .as_deref()
-                    .is_none_or(|file| node.source_file == file)
+                    .is_none_or(|file| node.source_file.as_ref() == file)
             })
             .collect();
         if let Some((target, confidence)) = self.choose(&candidates, raw_call) {
@@ -191,11 +193,11 @@ impl<'c> CallResolver<'c> {
         candidates: &[&'c Node],
         raw_call: &RawCall,
     ) -> Option<(&'c Node, Confidence)> {
-        let caller_file = self.file_ids.get(raw_call.source_file.as_str()).copied();
+        let caller_file = self.file_ids.get(raw_call.source_file.as_ref()).copied();
         let imported = |node: &Node| {
-            caller_file.is_some_and(|file| self.symbols.contains(&(file, node.id.as_str())))
+            caller_file.is_some_and(|file| self.symbols.contains(&(file, node.id.as_ref())))
                 || caller_file
-                    .zip(self.file_ids.get(node.source_file.as_str()).copied())
+                    .zip(self.file_ids.get(node.source_file.as_ref()).copied())
                     .is_some_and(|pair| self.imports.contains(&pair))
         };
         let python = language(&raw_call.source_file) == Some(Language::Python);
@@ -212,7 +214,7 @@ impl<'c> CallResolver<'c> {
                 .iter()
                 .copied()
                 .filter(|node| {
-                    caller_file.is_some_and(|file| self.symbols.contains(&(file, node.id.as_str())))
+                    caller_file.is_some_and(|file| self.symbols.contains(&(file, node.id.as_ref())))
                 })
                 .collect();
             if let [target] = symbol_matches.as_slice() {
@@ -229,7 +231,7 @@ impl<'c> CallResolver<'c> {
                 };
                 let confidence = if from_imports.len() == 1
                     && caller_file
-                        .is_some_and(|file| self.symbols.contains(&(file, target.id.as_str())))
+                        .is_some_and(|file| self.symbols.contains(&(file, target.id.as_ref())))
                 {
                     Confidence::Extracted
                 } else {
@@ -239,8 +241,8 @@ impl<'c> CallResolver<'c> {
             }
         };
         if python
-            && BUILTIN_NAMES.contains(&raw_call.callee.as_str())
-            && !caller_file.is_some_and(|file| self.symbols.contains(&(file, target.id.as_str())))
+            && BUILTIN_NAMES.contains(&raw_call.callee.as_ref())
+            && !caller_file.is_some_and(|file| self.symbols.contains(&(file, target.id.as_ref())))
         {
             return None;
         }
@@ -251,19 +253,19 @@ impl<'c> CallResolver<'c> {
         if !target.callable || target.callable_class || target.id == raw_call.caller_nid {
             return;
         }
-        let pair = (raw_call.caller_nid.as_str(), target.id.as_str());
+        let pair = (raw_call.caller_nid.as_ref(), target.id.as_ref());
         if !self.call_like.insert(pair) {
             return;
         }
         self.linked.insert(pair);
         let mut edge = call_edge(raw_call, &target.id, Confidence::Inferred);
-        edge.relation = "indirect_call".to_owned();
+        edge.relation = Arc::from("indirect_call");
         edge.context = raw_call.context.clone();
         self.resolved.push(edge);
     }
 
     fn link(&mut self, raw_call: &'c RawCall, target: &'c Node, confidence: Confidence) {
-        let pair = (raw_call.caller_nid.as_str(), target.id.as_str());
+        let pair = (raw_call.caller_nid.as_ref(), target.id.as_ref());
         if pair.0 == pair.1 {
             return;
         }
@@ -277,7 +279,7 @@ impl<'c> CallResolver<'c> {
         if self.linked.insert(pair) {
             let is_rust = language(&raw_call.source_file) == Some(Language::Rust);
             if is_rust && !target.label.ends_with(')') {
-                "references".clone_into(&mut edge.relation);
+                edge.relation = Arc::from("references");
                 edge.context = Some("constructor".to_owned());
             } else {
                 self.call_edges
@@ -291,7 +293,7 @@ impl<'c> CallResolver<'c> {
                     Evidence {
                         confidence,
                         confidence_score: Some(score(confidence)),
-                        source_file: raw_call.source_file.clone(),
+                        source_file: raw_call.source_file.to_string(),
                         source_location: raw_call.source_location.clone(),
                     },
                 ));
@@ -303,7 +305,7 @@ impl<'c> CallResolver<'c> {
                 Evidence {
                     confidence,
                     confidence_score: edge.confidence_score,
-                    source_file: edge.source_file,
+                    source_file: edge.source_file.to_string(),
                     source_location: edge.source_location,
                 },
             ));

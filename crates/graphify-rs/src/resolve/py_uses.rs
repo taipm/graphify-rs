@@ -27,16 +27,19 @@ fn owner_index(corpus: &FileExtraction) -> HashMap<String, HashMap<(String, Stri
         if node.source_file.is_empty() {
             continue;
         }
-        owners.entry(node.source_file.clone()).or_default().insert(
-            (
-                node.label
-                    .trim_end_matches("()")
-                    .trim_start_matches('.')
-                    .to_owned(),
-                node.source_location.clone().unwrap_or_default(),
-            ),
-            node.id.clone(),
-        );
+        owners
+            .entry(node.source_file.to_string())
+            .or_default()
+            .insert(
+                (
+                    node.label
+                        .trim_end_matches("()")
+                        .trim_start_matches('.')
+                        .to_owned(),
+                    node.source_location.clone().unwrap_or_default(),
+                ),
+                node.id.to_string(),
+            );
     }
     owners
 }
@@ -60,11 +63,11 @@ impl Index {
             {
                 continue;
             }
-            let stem = crate::ids::file_stem(&node.source_file);
+            let stem = crate::ids::file_stem(node.source_file.as_ref());
             by_stem
                 .entry(stem.clone())
                 .or_default()
-                .insert(node.label.clone(), node.id.clone());
+                .insert(node.label.to_string(), node.id.to_string());
             let file_stem = node
                 .source_file
                 .rsplit('/')
@@ -115,12 +118,12 @@ fn file_uses(
         .into_iter()
         .filter(|((_, target), _)| !target.is_empty())
         .map(|((owner, target), line)| Edge {
-            source: owner,
-            target,
-            relation: "uses".to_owned(),
+            source: owner.into(),
+            target: target.into(),
+            relation: "uses".into(),
             confidence: Confidence::Inferred,
             confidence_score: Some(0.95),
-            source_file: path.to_owned(),
+            source_file: path.into(),
             source_location: Some(format!("L{line}")),
             weight: Some(0.8),
             ..Edge::default()

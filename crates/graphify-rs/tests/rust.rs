@@ -162,9 +162,13 @@ fn an_impl_for_unit_keeps_the_file_node() {
     let corpus = Corpus::empty("unit-impl");
     fs::write(corpus.0.join("a.rs"), "impl Tr for () { fn f(&self) {} }").unwrap();
     let graph = corpus.extract().graph;
-    let file = graph.nodes.iter().find(|node| node.id == "a").unwrap();
-    assert_eq!(file.label, "a.rs");
-    assert!(graph.nodes.iter().any(|node| node.label == "()"));
+    let file = graph
+        .nodes
+        .iter()
+        .find(|node| node.id.as_ref() == "a")
+        .unwrap();
+    assert_eq!(file.label.as_ref(), "a.rs");
+    assert!(graph.nodes.iter().any(|node| node.label.as_ref() == "()"));
 }
 
 #[test]
@@ -179,7 +183,7 @@ fn an_unreadable_source_is_reported_and_skipped() {
         .graph
         .nodes
         .iter()
-        .map(|node| node.id.as_str())
+        .map(|node| node.id.as_ref())
         .collect();
     assert_eq!(ids, ["good", "good_ok"]);
 }

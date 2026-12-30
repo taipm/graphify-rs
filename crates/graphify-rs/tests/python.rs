@@ -143,9 +143,9 @@ fn inferred_category_goldens_match_python_graphify() {
                 .filter(|edge| edge.confidence == graphify_rs::schema::Confidence::Inferred)
                 .map(|edge| {
                     (
-                        edge.source.clone(),
-                        edge.target.clone(),
-                        edge.relation.clone(),
+                        edge.source.to_string(),
+                        edge.target.to_string(),
+                        edge.relation.to_string(),
                     )
                 })
                 .collect();
@@ -201,7 +201,7 @@ fn python_output_satisfies_the_schema() {
 fn classes_inheritance_methods_nested_functions_decorators_annotations_and_imports() {
     let extracted = Corpus::fixture("cases", "python_cases").extract();
     let graph = extracted.graph;
-    let labels: HashSet<&str> = graph.nodes.iter().map(|node| node.label.as_str()).collect();
+    let labels: HashSet<&str> = graph.nodes.iter().map(|node| node.label.as_ref()).collect();
     for label in [
         "Base",
         "Child",
@@ -218,31 +218,37 @@ fn classes_inheritance_methods_nested_functions_decorators_annotations_and_impor
         .iter()
         .map(|edge| {
             (
-                edge.source.as_str(),
-                edge.target.as_str(),
-                edge.relation.as_str(),
+                edge.source.as_ref(),
+                edge.target.as_ref(),
+                edge.relation.as_ref(),
             )
         })
         .collect();
     assert!(
-        graph.links.iter().any(|edge| edge.relation == "inherits"),
+        graph
+            .links
+            .iter()
+            .any(|edge| edge.relation.as_ref() == "inherits"),
         "missing inherits"
     );
     assert!(
-        graph.links.iter().any(|edge| edge.relation == "method"),
+        graph
+            .links
+            .iter()
+            .any(|edge| edge.relation.as_ref() == "method"),
         "missing method"
     );
     assert!(
         graph
             .links
             .iter()
-            .any(|edge| edge.relation == "references"
+            .any(|edge| edge.relation.as_ref() == "references"
                 && edge.context.as_deref() == Some("decorator")),
         "missing decorator reference"
     );
     assert!(
         graph.links.iter().any(|edge| {
-            edge.relation == "uses"
+            edge.relation.as_ref() == "uses"
                 && matches!(
                     edge.context.as_deref(),
                     Some("parameter_type" | "return_type")
@@ -254,11 +260,15 @@ fn classes_inheritance_methods_nested_functions_decorators_annotations_and_impor
         graph
             .links
             .iter()
-            .any(|edge| edge.relation == "imports_from" || edge.relation == "imports"),
+            .any(|edge| edge.relation.as_ref() == "imports_from"
+                || edge.relation.as_ref() == "imports"),
         "missing import"
     );
     assert!(
-        graph.links.iter().any(|edge| edge.relation == "calls"),
+        graph
+            .links
+            .iter()
+            .any(|edge| edge.relation.as_ref() == "calls"),
         "missing call"
     );
     let _ = relations;
@@ -276,26 +286,26 @@ fn nested_function_annotations_are_not_references() {
     let outer = graph
         .nodes
         .iter()
-        .find(|node| node.label == "outer()")
-        .map(|node| node.id.clone());
+        .find(|node| node.label.as_ref() == "outer()")
+        .map(|node| node.id.to_string());
     let inner = graph
         .nodes
         .iter()
-        .find(|node| node.label == "inner()")
-        .map(|node| node.id.clone());
+        .find(|node| node.label.as_ref() == "inner()")
+        .map(|node| node.id.to_string());
     let base = graph
         .nodes
         .iter()
-        .find(|node| node.label == "Base")
-        .map(|node| node.id.clone());
+        .find(|node| node.label.as_ref() == "Base")
+        .map(|node| node.id.to_string());
     let (Some(outer), Some(inner), Some(base)) = (outer, inner, base) else {
         panic!("missing nodes");
     };
     assert!(
         graph.links.iter().any(|edge| {
-            edge.source == outer
-                && edge.target == base
-                && edge.relation == "references"
+            edge.source.as_ref() == outer
+                && edge.target.as_ref() == base
+                && edge.relation.as_ref() == "references"
                 && matches!(
                     edge.context.as_deref(),
                     Some("parameter_type" | "return_type")
@@ -305,8 +315,8 @@ fn nested_function_annotations_are_not_references() {
     );
     assert!(
         graph.links.iter().all(|edge| {
-            !(edge.source == inner
-                && edge.relation == "references"
+            !(edge.source.as_ref() == inner
+                && edge.relation.as_ref() == "references"
                 && matches!(
                     edge.context.as_deref(),
                     Some("parameter_type" | "return_type" | "generic_arg")
@@ -330,21 +340,24 @@ fn unresolved_package_import_keeps_annotation_on_the_stub() {
     let stub = graph
         .nodes
         .iter()
-        .find(|node| node.label == "_Foo" && node.source_file.is_empty());
+        .find(|node| node.label.as_ref() == "_Foo" && node.source_file.is_empty());
     let class = graph
         .nodes
         .iter()
-        .find(|node| node.label == "_Foo" && node.source_file == "models.py");
-    let user = graph.nodes.iter().find(|node| node.label == "use()");
+        .find(|node| node.label.as_ref() == "_Foo" && node.source_file.as_ref() == "models.py");
+    let user = graph
+        .nodes
+        .iter()
+        .find(|node| node.label.as_ref() == "use()");
     let (Some(stub), Some(class), Some(user)) = (stub, class, user) else {
         panic!("missing nodes: {:?}", graph.nodes);
     };
-    assert_eq!(stub.id, "foo");
+    assert_eq!(stub.id.as_ref(), "foo");
     assert!(
         graph.links.iter().any(|edge| {
-            edge.source == user.id
-                && edge.target == stub.id
-                && edge.relation == "references"
+            edge.source.as_ref() == user.id.as_ref()
+                && edge.target.as_ref() == stub.id.as_ref()
+                && edge.relation.as_ref() == "references"
                 && matches!(
                     edge.context.as_deref(),
                     Some("parameter_type" | "return_type")
@@ -355,7 +368,9 @@ fn unresolved_package_import_keeps_annotation_on_the_stub() {
     );
     assert!(
         graph.links.iter().all(|edge| {
-            !(edge.source == user.id && edge.target == class.id && edge.relation == "references")
+            !(edge.source.as_ref() == user.id.as_ref()
+                && edge.target.as_ref() == class.id.as_ref()
+                && edge.relation.as_ref() == "references")
         }),
         "annotation rewired onto the class"
     );
@@ -378,8 +393,8 @@ fn aliased_and_relative_imports_resolve_across_files() {
     let calls: Vec<(&str, &str)> = graph
         .links
         .iter()
-        .filter(|edge| edge.relation == "calls")
-        .map(|edge| (edge.source.as_str(), edge.target.as_str()))
+        .filter(|edge| edge.relation.as_ref() == "calls")
+        .map(|edge| (edge.source.as_ref(), edge.target.as_ref()))
         .collect();
     assert_eq!(calls, [("app_run", "util_normalize")]);
 }
@@ -457,14 +472,18 @@ fn function_body_imports_are_extracted() {
     let graph = corpus.extract().graph;
     assert!(
         graph.links.iter().any(|edge| {
-            edge.relation == "imports" && edge.source == "app" && edge.target == "util_normalize"
+            edge.relation.as_ref() == "imports"
+                && edge.source.as_ref() == "app"
+                && edge.target.as_ref() == "util_normalize"
         }),
         "{:?}",
         graph.links
     );
     assert!(
         graph.links.iter().any(|edge| {
-            edge.relation == "calls" && edge.source == "app_run" && edge.target == "util_normalize"
+            edge.relation.as_ref() == "calls"
+                && edge.source.as_ref() == "app_run"
+                && edge.target.as_ref() == "util_normalize"
         }),
         "{:?}",
         graph.links

@@ -252,11 +252,11 @@ fn record_call(extractor: &mut Extractor<'_>, node: Node<'_>, caller: &str, sour
             .and_then(|child| receiver_name(child, source));
         if let Some(method) = method {
             extractor.raw_calls.push(RawCall {
-                caller_nid: caller.to_owned(),
-                callee: method.to_owned(),
+                caller_nid: caller.into(),
+                callee: method.into(),
                 is_member_call: true,
                 receiver: receiver.clone(),
-                source_file: extractor.path.to_owned(),
+                source_file: extractor.path.into(),
                 source_location: Some(format!("L{line}")),
                 ..RawCall::default()
             });
@@ -270,13 +270,13 @@ fn record_call(extractor: &mut Extractor<'_>, node: Node<'_>, caller: &str, sour
     };
     if let Some(local) = extractor.locals.get(name).cloned() {
         extractor.edges.push(crate::schema::Edge {
-            source: caller.to_owned(),
-            target: local,
-            relation: "calls".to_owned(),
+            source: caller.into(),
+            target: local.into(),
+            relation: "calls".into(),
             context: Some("call".to_owned()),
             confidence: Confidence::Extracted,
             confidence_score: Some(1.0),
-            source_file: extractor.path.to_owned(),
+            source_file: extractor.path.into(),
             source_location: Some(format!("L{line}")),
             weight: Some(1.0),
             ..crate::schema::Edge::default()
@@ -284,13 +284,13 @@ fn record_call(extractor: &mut Extractor<'_>, node: Node<'_>, caller: &str, sour
         return;
     }
     extractor.raw_calls.push(RawCall {
-        caller_nid: caller.to_owned(),
-        callee: name.to_owned(),
+        caller_nid: caller.into(),
+        callee: name.into(),
         via_stub: extractor
             .nodes
             .iter()
-            .any(|node| node.label == name && node.source_file.is_empty()),
-        source_file: extractor.path.to_owned(),
+            .any(|node| node.label.as_ref() == name && node.source_file.is_empty()),
+        source_file: extractor.path.into(),
         source_location: Some(format!("L{line}")),
         ..RawCall::default()
     });
@@ -323,11 +323,11 @@ fn reference(
         return;
     }
     let mut edge = crate::schema::Edge {
-        source: caller.to_owned(),
-        target,
-        relation: "references".to_owned(),
+        source: caller.into(),
+        target: target.into(),
+        relation: "references".into(),
         context: Some(context.to_owned()),
-        source_file: extractor.path.to_owned(),
+        source_file: extractor.path.into(),
         source_location: Some(format!("L{line}")),
         weight: Some(1.0),
         ..crate::schema::Edge::default()

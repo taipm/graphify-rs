@@ -9,6 +9,7 @@ use crate::python::Extractor;
 use crate::python::scope::module_bound_names;
 use crate::schema::{Confidence, Edge, RawCall};
 use crate::syntax::{children, field_text, line, named_children, text};
+use std::sync::Arc;
 
 pub fn extract(file: &Extractor, calls: &[Edge], direct: &[RawCall]) -> (Vec<Edge>, Vec<RawCall>) {
     let mut walker = IndirectWalker::new(file, calls, direct);
@@ -33,10 +34,13 @@ struct IndirectWalker<'e, 't> {
 impl<'e, 't> IndirectWalker<'e, 't> {
     fn new(file: &'e Extractor<'t>, calls: &'e [Edge], direct: &'e [RawCall]) -> Self {
         let mut called = HashMap::new();
-        for edge in calls.iter().filter(|edge| edge.relation == "calls") {
+        for edge in calls
+            .iter()
+            .filter(|edge| edge.relation.as_ref() == "calls")
+        {
             let line = location_line(edge.source_location.as_deref());
             called
-                .entry((edge.source.as_str(), edge.target.as_str()))
+                .entry((edge.source.as_ref(), edge.target.as_ref()))
                 .and_modify(|seen: &mut usize| *seen = (*seen).min(line))
                 .or_insert(line);
         }
@@ -47,14 +51,14 @@ impl<'e, 't> IndirectWalker<'e, 't> {
         {
             let line = location_line(raw.source_location.as_deref());
             raw_called
-                .entry((raw.caller_nid.as_str(), raw.callee.as_str()))
+                .entry((raw.caller_nid.as_ref(), raw.callee.as_ref()))
                 .and_modify(|seen: &mut usize| *seen = (*seen).min(line))
                 .or_insert(line);
         }
         let callable = file
             .nodes
             .iter()
-            .map(|node| (node.id.as_str(), node.callable && !node.callable_class))
+            .map(|node| (node.id.as_ref(), node.callable && !node.callable_class))
             .collect();
         Self {
             file,
@@ -226,13 +230,13 @@ impl<'e, 't> IndirectWalker<'e, 't> {
             return;
         };
         self.raw_calls.push(RawCall {
-            caller_nid: caller.to_owned(),
-            callee: callee.to_owned(),
+            caller_nid: Arc::from(caller.to_owned()),
+            callee: Arc::from(callee.to_owned()),
             is_member_call: true,
             indirect: true,
             receiver: Some(receiver.to_owned()),
             context: Some("collection".to_owned()),
-            source_file: self.file.path.to_owned(),
+            source_file: Arc::from(self.file.path.to_owned()),
             source_location: Some(format!("L{}", line(attr))),
             ..RawCall::default()
         });
@@ -286,13 +290,13 @@ impl<'e, 't> IndirectWalker<'e, 't> {
                     .is_some_and(|seen| *seen <= line);
             if callable && target != caller && !already_called {
                 self.edges.push(Edge {
-                    source: caller.to_owned(),
-                    target,
-                    relation: "indirect_call".to_owned(),
+                    source: Arc::from(caller.to_owned()),
+                    target: Arc::from(target),
+                    relation: Arc::from("indirect_call".to_owned()),
                     context: Some(context.to_owned()),
                     confidence: Confidence::Inferred,
                     confidence_score: Some(0.85),
-                    source_file: self.file.path.to_owned(),
+                    source_file: Arc::from(self.file.path.to_owned()),
                     source_location: Some(format!("L{line}")),
                     weight: Some(1.0),
                     ..Edge::default()
@@ -300,11 +304,11 @@ impl<'e, 't> IndirectWalker<'e, 't> {
             }
         } else {
             let mut raw = RawCall {
-                caller_nid: caller.to_owned(),
-                callee: written.to_owned(),
+                caller_nid: Arc::from(caller.to_owned()),
+                callee: Arc::from(written.to_owned()),
                 indirect: true,
                 context: Some(context.to_owned()),
-                source_file: self.file.path.to_owned(),
+                source_file: Arc::from(self.file.path.to_owned()),
                 source_location: Some(format!("L{line}")),
                 ..RawCall::default()
             };

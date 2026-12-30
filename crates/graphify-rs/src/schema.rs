@@ -1,7 +1,8 @@
 // Ported from graphify/validate.py:4-7 and graphify/export.py:386-640
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Not;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -9,7 +10,7 @@ use serde_json::{Map, Value};
 pub const SCHEMA_VERSION: u32 = 1;
 pub const GRAPHIFY_VERSION: &str = "0.9.137";
 /// Increment when the facts stored in an extraction cache record change.
-pub const CACHE_FACTS_VERSION: u32 = 2;
+pub const CACHE_FACTS_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -50,8 +51,8 @@ pub enum Origin {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Node {
-    pub id: String,
-    pub label: String,
+    pub id: Arc<str>,
+    pub label: Arc<str>,
     #[serde(rename = "_callable", default, skip_serializing_if = "Not::not")]
     pub callable: bool,
     #[serde(rename = "_callable_class", default, skip_serializing_if = "Not::not")]
@@ -74,7 +75,7 @@ pub struct Node {
     pub metadata: Option<Map<String, Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub norm_label: Option<String>,
-    pub source_file: String,
+    pub source_file: Arc<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_location: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -91,6 +92,22 @@ pub struct Evidence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence_score: Option<f64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReverseCall {
+    pub source_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub also_seen: Vec<ReverseSite>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReverseSite {
     pub source_file: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_location: Option<String>,
@@ -126,9 +143,9 @@ pub struct RustUse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Edge {
-    pub source: String,
-    pub target: String,
-    pub relation: String,
+    pub source: Arc<str>,
+    pub target: Arc<str>,
+    pub relation: Arc<str>,
     #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
     #[serde(
@@ -138,12 +155,14 @@ pub struct Edge {
     pub rust_use_path: Option<RustUsePath>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_seen: Vec<Evidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse_call: Option<ReverseCall>,
     pub confidence: Confidence,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence_score: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
-    pub source_file: String,
+    pub source_file: Arc<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_location: Option<String>,
     #[serde(default, skip_serializing_if = "Not::not")]
@@ -185,8 +204,8 @@ pub enum RustReceiver {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct RawCall {
-    pub caller_nid: String,
-    pub callee: String,
+    pub caller_nid: Arc<str>,
+    pub callee: Arc<str>,
     pub is_member_call: bool,
     pub is_scoped_call: bool,
     pub indirect: bool,
@@ -204,7 +223,7 @@ pub struct RawCall {
     pub python_import_file: Option<String>,
     #[serde(default, skip_serializing_if = "Not::not")]
     pub via_stub: bool,
-    pub source_file: String,
+    pub source_file: Arc<str>,
     pub source_location: Option<String>,
 }
 
@@ -265,6 +284,35 @@ pub struct UseName {
     pub name: String,
     pub start: usize,
     pub line: usize,
+}
+
+impl FileExtraction {
+    pub fn intern_strings(&mut self) {
+        let mut table: HashMap<Arc<str>, Arc<str>> = HashMap::new();
+        let mut share = |value: &mut Arc<str>| {
+            if let Some(existing) = table.get(value.as_ref()) {
+                *value = Arc::clone(existing);
+            } else {
+                table.insert(Arc::clone(value), Arc::clone(value));
+            }
+        };
+        for node in &mut self.nodes {
+            share(&mut node.id);
+            share(&mut node.label);
+            share(&mut node.source_file);
+        }
+        for edge in &mut self.edges {
+            share(&mut edge.source);
+            share(&mut edge.target);
+            share(&mut edge.relation);
+            share(&mut edge.source_file);
+        }
+        for raw in &mut self.raw_calls {
+            share(&mut raw.caller_nid);
+            share(&mut raw.callee);
+            share(&mut raw.source_file);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -5,6 +5,7 @@ use tree_sitter::Node;
 use crate::ids::{file_stem, make_id};
 use crate::schema::{Edge, FileType, Node as GraphNode};
 use crate::syntax::{children, field_text, named_children, text};
+use std::sync::Arc;
 
 const PREFIXES: [&str; 7] = [
     "# NOTE:",
@@ -35,7 +36,7 @@ pub fn extract(
     let mut sink = Sink {
         path,
         stem: file_stem(path),
-        seen: nodes.iter().map(|node| node.id.clone()).collect(),
+        seen: nodes.iter().map(|node| node.id.to_string()).collect(),
         nodes,
         edges,
     };
@@ -110,19 +111,19 @@ impl Sink<'_> {
         let id = make_id(&[&self.stem, "rationale", &line.to_string()]);
         if self.seen.insert(id.clone()) {
             self.nodes.push(GraphNode {
-                id: id.clone(),
-                label: shorten(text),
+                id: Arc::from(id.clone()),
+                label: Arc::from(shorten(text)),
                 file_type: FileType::Rationale,
-                source_file: self.path.to_owned(),
+                source_file: Arc::from(self.path.to_owned()),
                 source_location: Some(format!("L{line}")),
                 ..GraphNode::default()
             });
         }
         self.edges.push(Edge {
-            source: id,
-            target: parent.to_owned(),
-            relation: "rationale_for".to_owned(),
-            source_file: self.path.to_owned(),
+            source: Arc::from(id),
+            target: Arc::from(parent.to_owned()),
+            relation: Arc::from("rationale_for".to_owned()),
+            source_file: Arc::from(self.path.to_owned()),
             source_location: Some(format!("L{line}")),
             weight: Some(1.0),
             ..Edge::default()

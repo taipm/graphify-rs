@@ -8,6 +8,7 @@ use crate::python::Extractor;
 use crate::python::typing::{local_types, self_attribute_types};
 use crate::schema::RawCall;
 use crate::syntax::{children, field_text, line, text};
+use std::sync::Arc;
 
 pub fn extract(file: &Extractor) -> Vec<RawCall> {
     let mut fields: HashMap<&str, HashSet<&str>> = HashMap::new();
@@ -110,13 +111,13 @@ fn record<'t>(
         return;
     }
     raw_calls.push(RawCall {
-        caller_nid: caller.to_owned(),
-        callee: attr.to_owned(),
+        caller_nid: Arc::from(caller.to_owned()),
+        callee: Arc::from(attr.to_owned()),
         is_member_call: true,
         receiver,
         receiver_type,
         python_attr_read: true,
-        source_file: file.path.to_owned(),
+        source_file: Arc::from(file.path.to_owned()),
         source_location: Some(format!("L{}", line(node))),
         ..RawCall::default()
     });

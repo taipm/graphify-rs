@@ -20,6 +20,7 @@ use crate::ids::{DeclIdRegistry, DeclKind, file_stem, make_id, short_salt};
 use crate::rust::census::Census;
 use crate::rust::syntax::{children, field_text};
 use crate::schema::{self, Edge, FileExtraction, RustModule};
+use std::sync::Arc;
 
 pub fn extract(path: &str, source: &str) -> Result<FileExtraction, String> {
     let mut parser = Parser::new();
@@ -42,7 +43,7 @@ pub fn extract(path: &str, source: &str) -> Result<FileExtraction, String> {
     } = extractor;
     edges.extend(calls.edges);
     for node in nodes.iter_mut().filter(|node| node.source_file.is_empty()) {
-        if let Some(roots) = use_roots.get(&node.label) {
+        if let Some(roots) = use_roots.get(node.label.as_ref()) {
             node.rust_use_roots.clone_from(roots);
         }
     }
@@ -144,17 +145,18 @@ impl<'t> Extractor<'t> {
 
     fn add_node(&mut self, id: &str, label: &str, line: usize) {
         self.insert_node(schema::Node {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            source_file: self.path.to_owned(),
+            id: Arc::from(id.to_owned()),
+            label: Arc::from(label.to_owned()),
+            source_file: Arc::from(self.path.to_owned()),
             source_location: Some(format!("L{line}")),
             ..schema::Node::default()
         });
     }
 
     fn insert_node(&mut self, node: schema::Node) {
-        if self.seen.insert(node.id.clone()) {
-            self.node_index.insert(node.id.clone(), self.nodes.len());
+        if self.seen.insert(node.id.to_string()) {
+            self.node_index
+                .insert(node.id.to_string(), self.nodes.len());
             self.nodes.push(node);
         }
     }
@@ -166,10 +168,10 @@ impl<'t> Extractor<'t> {
 
     fn edge(&self, source: &str, target: &str, relation: &str, line: usize) -> Edge {
         Edge {
-            source: source.to_owned(),
-            target: target.to_owned(),
-            relation: relation.to_owned(),
-            source_file: self.path.to_owned(),
+            source: Arc::from(source.to_owned()),
+            target: Arc::from(target.to_owned()),
+            relation: Arc::from(relation.to_owned()),
+            source_file: Arc::from(self.path.to_owned()),
             source_location: Some(format!("L{line}")),
             weight: Some(1.0),
             ..Edge::default()
@@ -213,8 +215,8 @@ impl<'t> Extractor<'t> {
         }
         let id = make_id(&[name]);
         self.insert_node(schema::Node {
-            id: id.clone(),
-            label: name.to_owned(),
+            id: Arc::from(id.clone()),
+            label: Arc::from(name.to_owned()),
             source_location: Some(String::new()),
             origin_file: Some(self.path.to_owned()),
             ..schema::Node::default()

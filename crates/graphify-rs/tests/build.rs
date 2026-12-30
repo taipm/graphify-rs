@@ -6,19 +6,19 @@ use serde_json::{Value, json};
 
 fn node(id: &str, label: &str, source_file: &str) -> Node {
     Node {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        source_file: source_file.to_owned(),
+        id: id.into(),
+        label: label.into(),
+        source_file: source_file.into(),
         ..Node::default()
     }
 }
 
 fn edge(source: &str, target: &str, relation: &str, line: u32) -> Edge {
     Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: relation.to_owned(),
-        source_file: "a.rs".to_owned(),
+        source: source.into(),
+        target: target.into(),
+        relation: relation.into(),
+        source_file: "a.rs".into(),
         source_location: Some(format!("L{line}")),
         ..Edge::default()
     }

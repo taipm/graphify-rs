@@ -4,9 +4,12 @@ use tree_sitter::Node;
 
 use crate::blood::Extract;
 use crate::blood::names::{simple_type_name, test_name};
-use crate::blood::syntax::{find_body_block, kw_line, last_name_end, name_field, ns_segments};
+use crate::blood::syntax::{children, named_children, text};
+use crate::blood::syntax::{
+    find_body_block, kw_line, last_name_end, name_field, ns_segments, recovered_before_keyword,
+};
 use crate::ids::make_id;
-use crate::syntax::{children, named_children, starts_uppercase, text};
+use crate::syntax::starts_uppercase;
 
 const TYPE_DECLS: [&str; 6] = [
     "struct_item",
@@ -39,6 +42,36 @@ pub fn walk<'a, 't>(
     in_type: bool,
 ) {
     for item in items {
+        let keyword = match item.kind() {
+            "fn_item" => "fn",
+            "struct_item" => "struct",
+            "enum_item" => "enum",
+            "trait_item" => "trait",
+            "service_item" => "service",
+            "layer_item" => "layer",
+            "bundle_item" => "bundle",
+            "impl_item" => "impl",
+            "const_item" => "const",
+            "type_item" => "type",
+            "namespace_item" => "namespace",
+            "test_item" => {
+                if children(*item)
+                    .first()
+                    .is_some_and(|child| text(*child, extract.source) == "prop")
+                {
+                    "prop"
+                } else {
+                    "test"
+                }
+            }
+            _ => "",
+        };
+        if !keyword.is_empty() && recovered_before_keyword(*item, keyword, extract.source) {
+            continue;
+        }
+        if item.kind() == "test_item" && hyphenated_test(*item, extract.source) {
+            continue;
+        }
         match item.kind() {
             "namespace_item" => namespace(extract, *item),
             "fn_item" => function(extract, *item, container_nid, in_type),
@@ -231,4 +264,14 @@ fn test_item<'a, 't>(extract: &mut Extract<'a, 't>, item: Node<'t>) {
     if let Some(body) = find_body_block(item) {
         extract.bodies.push((nid, body));
     }
+}
+
+fn hyphenated_test(item: Node, source: &str) -> bool {
+    let kids = children(item);
+    let Some(keyword) = kids.first() else {
+        return false;
+    };
+    source
+        .get(keyword.end_byte()..)
+        .is_some_and(|rest| rest.starts_with('-'))
 }

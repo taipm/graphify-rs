@@ -3,8 +3,8 @@
 use tree_sitter::Node;
 
 use crate::blood::Extract;
+use crate::blood::syntax::{children, named_children, text};
 use crate::ids::make_id;
-use crate::syntax::{children, named_children, text};
 
 pub fn is_manifest(root: Node) -> bool {
     named_children(root)

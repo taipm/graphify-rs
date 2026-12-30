@@ -10,15 +10,15 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::{Node as TsNode, Parser};
 
-use crate::grammars::Grammar;
+use crate::blood::syntax::named_children;
 use crate::ids::{file_stem, make_id};
 use crate::schema::{Confidence, Edge, FileExtraction, Node, RawCall};
-use crate::syntax::named_children;
+use std::sync::Arc;
 
 pub fn extract(path: &str, source: &str) -> Result<FileExtraction, String> {
     let mut parser = Parser::new();
     parser
-        .set_language(&Grammar::Blood.into())
+        .set_language(&tree_sitter_blood::LANGUAGE.into())
         .map_err(|error| error.to_string())?;
     let tree = parser
         .parse(source, None)
@@ -63,7 +63,9 @@ pub(super) struct Extract<'a, 't> {
 impl<'a, 't> Extract<'a, 't> {
     fn new(path: &'a str, source: &'a str) -> Self {
         let stem = file_stem(path);
-        let file_id = make_id(&[&stem]);
+        // Upstream mints the file node from the path including `.blood`; extract()
+        // later remaps that id to the stem form used by symbol prefixes.
+        let file_id = make_id(&[path]);
         Self {
             path,
             source,
@@ -85,9 +87,9 @@ impl<'a, 't> Extract<'a, 't> {
     pub fn add_node(&mut self, id: &str, label: &str, line: usize) {
         if self.seen.insert(id.to_owned()) {
             self.nodes.push(Node {
-                id: id.to_owned(),
-                label: label.to_owned(),
-                source_file: self.path.to_owned(),
+                id: Arc::from(id.to_owned()),
+                label: Arc::from(label.to_owned()),
+                source_file: Arc::from(self.path.to_owned()),
                 source_location: Some(format!("L{line}")),
                 ..Node::default()
             });
@@ -107,11 +109,11 @@ impl<'a, 't> Extract<'a, 't> {
             return;
         }
         self.edges.push(Edge {
-            source: source.to_owned(),
-            target: target.to_owned(),
-            relation: relation.to_owned(),
+            source: Arc::from(source.to_owned()),
+            target: Arc::from(target.to_owned()),
+            relation: Arc::from(relation.to_owned()),
             confidence: Confidence::Extracted,
-            source_file: self.path.to_owned(),
+            source_file: Arc::from(self.path.to_owned()),
             source_location: Some(format!("L{line}")),
             context: context.map(str::to_owned),
             weight: Some(1.0),
@@ -144,11 +146,11 @@ impl<'a, 't> Extract<'a, 't> {
     }
 
     fn finish(self) -> FileExtraction {
-        let ids: HashSet<&str> = self.nodes.iter().map(|node| node.id.as_str()).collect();
+        let ids: HashSet<&str> = self.nodes.iter().map(|node| node.id.as_ref()).collect();
         let edges = self
             .edges
             .into_iter()
-            .filter(|edge| ids.contains(edge.source.as_str()) && ids.contains(edge.target.as_str()))
+            .filter(|edge| ids.contains(edge.source.as_ref()) && ids.contains(edge.target.as_ref()))
             .collect();
         FileExtraction {
             nodes: self.nodes,

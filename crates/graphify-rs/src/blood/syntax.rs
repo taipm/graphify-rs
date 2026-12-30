@@ -3,12 +3,28 @@
 use tree_sitter::Node;
 
 use crate::blood::names::unraw;
-use crate::syntax::{children, named_children, text};
+
+pub fn text<'t>(node: Node<'t>, source: &'t str) -> &'t str {
+    source.get(node.byte_range()).unwrap_or_default()
+}
+
+pub fn children(node: Node) -> Vec<Node> {
+    node.children(&mut node.walk()).collect()
+}
+
+pub fn named_children(node: Node) -> Vec<Node> {
+    node.named_children(&mut node.walk()).collect()
+}
+
+fn fields<'t>(node: Node<'t>, field: &str) -> Vec<Node<'t>> {
+    node.children_by_field_name(field, &mut node.walk())
+        .collect()
+}
 
 const NAME_TOKENS: [&str; 2] = ["identifier", "raw_identifier"];
 
 pub fn name_field(node: Node, source: &str) -> Vec<String> {
-    crate::syntax::fields(node, "name")
+    fields(node, "name")
         .into_iter()
         .filter(|child| child.is_named() && NAME_TOKENS.contains(&child.kind()))
         .map(|child| unraw(text(child, source)))
@@ -21,6 +37,18 @@ pub fn ns_segments(node: Node, source: &str) -> Vec<String> {
         .filter(|child| NAME_TOKENS.contains(&child.kind()))
         .map(|child| unraw(text(child, source)))
         .collect()
+}
+
+pub fn recovered_before_keyword(node: Node, keyword: &str, source: &str) -> bool {
+    for child in children(node) {
+        if child.is_error() || child.kind() == "ERROR" {
+            return true;
+        }
+        if !child.is_named() && text(child, source) == keyword {
+            return false;
+        }
+    }
+    false
 }
 
 pub fn kw_line(node: Node, keyword: &str, source: &str) -> usize {
@@ -162,7 +190,7 @@ pub fn callee(function: Node, source: &str) -> Option<Callee> {
 }
 
 pub fn last_name_end(node: Node) -> usize {
-    crate::syntax::fields(node, "name")
+    fields(node, "name")
         .into_iter()
         .filter(|child| child.is_named())
         .map(|child| child.end_byte())

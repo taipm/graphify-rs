@@ -154,19 +154,20 @@ impl<'t> Extractor<'t> {
 
     pub fn add_node(&mut self, id: &str, label: &str, line: usize, callable: bool, class: bool) {
         self.insert(schema::Node {
-            id: id.to_owned(),
-            label: label.to_owned(),
+            id: id.into(),
+            label: label.into(),
             callable,
             callable_class: class,
-            source_file: self.path.to_owned(),
+            source_file: self.path.into(),
             source_location: Some(format!("L{line}")),
             ..schema::Node::default()
         });
     }
 
     pub fn insert(&mut self, node: schema::Node) {
-        if self.seen.insert(node.id.clone()) {
-            self.node_index.insert(node.id.clone(), self.nodes.len());
+        if self.seen.insert(node.id.to_string()) {
+            self.node_index
+                .insert(node.id.to_string(), self.nodes.len());
             self.nodes.push(node);
         }
     }
@@ -185,11 +186,11 @@ impl<'t> Extractor<'t> {
         context: Option<&str>,
     ) {
         self.edges.push(Edge {
-            source: source.to_owned(),
-            target: target.to_owned(),
-            relation: relation.to_owned(),
+            source: source.into(),
+            target: target.into(),
+            relation: relation.into(),
             context: context.map(str::to_owned),
-            source_file: self.path.to_owned(),
+            source_file: self.path.into(),
             source_location: Some(format!("L{line}")),
             weight: Some(1.0),
             ..Edge::default()
@@ -209,8 +210,8 @@ impl<'t> Extractor<'t> {
     pub fn shared_stub(&mut self, name: &str) -> String {
         let id = make_id(&[name]);
         self.insert(schema::Node {
-            id: id.clone(),
-            label: name.to_owned(),
+            id: id.as_str().into(),
+            label: name.into(),
             source_location: Some(String::new()),
             ..schema::Node::default()
         });
@@ -240,8 +241,8 @@ impl<'t> Extractor<'t> {
             return id;
         }
         self.insert(schema::Node {
-            id: id.clone(),
-            label: name.to_owned(),
+            id: id.as_str().into(),
+            label: name.into(),
             source_location: Some(String::new()),
             origin_file: Some(self.path.to_owned()),
             ..schema::Node::default()

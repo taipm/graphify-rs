@@ -18,30 +18,30 @@ impl TypeIndex {
         let contained: HashSet<&str> = corpus
             .edges
             .iter()
-            .filter(|edge| edge.relation == "contains")
-            .map(|edge| edge.target.as_str())
+            .filter(|edge| edge.relation.as_ref() == "contains")
+            .map(|edge| edge.target.as_ref())
             .collect();
         let mut node_label = HashMap::new();
         let mut type_ids = HashSet::new();
         let mut top_level: HashMap<String, Vec<String>> = HashMap::new();
         for node in &corpus.nodes {
-            node_label.insert(node.id.clone(), node.label.clone());
+            node_label.insert(node.id.to_string(), node.label.to_string());
             if node.source_file.ends_with(".swift")
-                && contained.contains(node.id.as_str())
+                && contained.contains(node.id.as_ref())
                 && type_like(node)
             {
-                type_ids.insert(node.id.clone());
+                type_ids.insert(node.id.to_string());
                 let path = node
                     .metadata
                     .as_ref()
                     .and_then(|metadata| metadata.get("type_path"))
                     .and_then(serde_json::Value::as_str)
-                    .unwrap_or(node.label.as_str());
+                    .unwrap_or(node.label.as_ref());
                 if !path.contains('.') {
                     top_level
                         .entry(fold(&node.label))
                         .or_default()
-                        .push(node.id.clone());
+                        .push(node.id.to_string());
                 }
             }
         }
@@ -50,26 +50,29 @@ impl TypeIndex {
         let mut methods = HashMap::new();
         let mut exact: HashMap<(String, String), Vec<String>> = HashMap::new();
         for edge in &corpus.edges {
-            if edge.relation == "contains"
-                && type_ids.contains(&edge.source)
-                && type_ids.contains(&edge.target)
+            if edge.relation.as_ref() == "contains"
+                && type_ids.contains(edge.source.as_ref())
+                && type_ids.contains(edge.target.as_ref())
             {
-                parents.insert(edge.target.clone(), edge.source.clone());
-                if let Some(label) = node_label.get(&edge.target) {
+                parents.insert(edge.target.to_string(), edge.source.to_string());
+                if let Some(label) = node_label.get(edge.target.as_ref()) {
                     nested
-                        .entry((edge.source.clone(), fold(label)))
+                        .entry((edge.source.to_string(), fold(label)))
                         .or_default()
-                        .push(edge.target.clone());
+                        .push(edge.target.to_string());
                 }
-            } else if edge.relation == "method" {
-                parents.insert(edge.target.clone(), edge.source.clone());
-                if let Some(label) = node_label.get(&edge.target) {
-                    methods.insert((edge.source.clone(), fold(label)), edge.target.clone());
+            } else if edge.relation.as_ref() == "method" {
+                parents.insert(edge.target.to_string(), edge.source.to_string());
+                if let Some(label) = node_label.get(edge.target.as_ref()) {
+                    methods.insert(
+                        (edge.source.to_string(), fold(label)),
+                        edge.target.to_string(),
+                    );
                     let name = label.trim_end_matches("()").trim_start_matches('.');
                     exact
-                        .entry((edge.source.clone(), name.to_owned()))
+                        .entry((edge.source.to_string(), name.to_owned()))
                         .or_default()
-                        .push(edge.target.clone());
+                        .push(edge.target.to_string());
                 }
             }
         }
@@ -158,7 +161,7 @@ pub fn fold_factories(corpus: &mut FileExtraction) {
     let index = TypeIndex::new(corpus);
     let mut returns: HashMap<String, HashSet<String>> = HashMap::new();
     for edge in &corpus.edges {
-        if edge.relation == "references"
+        if edge.relation.as_ref() == "references"
             && edge.context.as_deref() == Some("return_type")
             && edge
                 .metadata
@@ -168,22 +171,22 @@ pub fn fold_factories(corpus: &mut FileExtraction) {
                 == Some(true)
         {
             returns
-                .entry(edge.source.clone())
+                .entry(edge.source.to_string())
                 .or_default()
-                .insert(edge.target.clone());
+                .insert(edge.target.to_string());
         }
     }
     let labels: HashMap<String, String> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.clone(), node.label.clone()))
+        .map(|node| (node.id.to_string(), node.label.to_string()))
         .collect();
     let pending = corpus.swift_factories.clone();
     for (key, (factory_type, factory_method)) in pending {
         let Some((path, receiver)) = key.split_once('\u{1f}') else {
             continue;
         };
-        if crate::builtins::LANGUAGE_GLOBALS.contains(&factory_type.as_str()) {
+        if crate::builtins::LANGUAGE_GLOBALS.contains(&factory_type.as_ref()) {
             continue;
         }
         let definitions = index
@@ -207,7 +210,7 @@ pub fn fold_factories(corpus: &mut FileExtraction) {
         let Some(label) = labels.get(*target) else {
             continue;
         };
-        if label.is_empty() || crate::builtins::LANGUAGE_GLOBALS.contains(&label.as_str()) {
+        if label.is_empty() || crate::builtins::LANGUAGE_GLOBALS.contains(&label.as_ref()) {
             continue;
         }
         if index.top_level.get(&fold(label)).map(Vec::len) != Some(1) {

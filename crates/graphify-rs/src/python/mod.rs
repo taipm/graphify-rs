@@ -28,6 +28,7 @@ use crate::grammars::Grammar;
 use crate::ids::{DeclIdRegistry, file_stem, make_id};
 use crate::python::ids::underscore_groups;
 use crate::schema::{self, Confidence, Edge, FileExtraction};
+use std::sync::Arc;
 
 pub use names::{BUILTIN_NAMES, STDLIB_MODULES};
 
@@ -173,9 +174,9 @@ impl<'t> Extractor<'t> {
 
     pub(super) fn add_node(&mut self, id: &str, label: &str, line: usize) {
         self.insert_node(schema::Node {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            source_file: self.path.to_owned(),
+            id: Arc::from(id.to_owned()),
+            label: Arc::from(label.to_owned()),
+            source_file: Arc::from(self.path.to_owned()),
             source_location: Some(format!("L{line}")),
             ..schema::Node::default()
         });
@@ -189,8 +190,9 @@ impl<'t> Extractor<'t> {
     }
 
     fn insert_node(&mut self, node: schema::Node) {
-        if self.seen.insert(node.id.clone()) {
-            self.node_index.insert(node.id.clone(), self.nodes.len());
+        if self.seen.insert(node.id.to_string()) {
+            self.node_index
+                .insert(node.id.to_string(), self.nodes.len());
             self.nodes.push(node);
         }
     }
@@ -209,11 +211,11 @@ impl<'t> Extractor<'t> {
         context: Option<&str>,
     ) {
         self.edges.push(Edge {
-            source: source.to_owned(),
-            target: target.to_owned(),
-            relation: relation.to_owned(),
+            source: Arc::from(source.to_owned()),
+            target: Arc::from(target.to_owned()),
+            relation: Arc::from(relation.to_owned()),
             context: context.map(str::to_owned),
-            source_file: self.path.to_owned(),
+            source_file: Arc::from(self.path.to_owned()),
             source_location: Some(format!("L{line}")),
             weight: Some(1.0),
             ..Edge::default()
@@ -225,8 +227,8 @@ impl<'t> Extractor<'t> {
         let digest = sha1_hex(&exact);
         let id = make_id(&["python_qualified", module, name, &digest]);
         self.insert_node(schema::Node {
-            id: id.clone(),
-            label: name.to_owned(),
+            id: Arc::from(id.clone()),
+            label: Arc::from(name.to_owned()),
             source_location: Some(String::new()),
             origin_file: Some(self.path.to_owned()),
             ..schema::Node::default()
@@ -259,7 +261,7 @@ impl<'t> Extractor<'t> {
     pub(super) fn stamp_raw(&self, written: &str, raw: &mut crate::schema::RawCall) {
         raw.python_local = Some(written.to_owned());
         if let Some((imported, file, body)) = self.import_bindings.get(written) {
-            raw.callee = imported.clone();
+            raw.callee = Arc::from(imported.as_str());
             if !body {
                 raw.python_import_file = Some(file.clone());
             }
@@ -276,8 +278,8 @@ impl<'t> Extractor<'t> {
         }
         let id = make_id(&[name]);
         self.insert_node(schema::Node {
-            id: id.clone(),
-            label: name.to_owned(),
+            id: Arc::from(id.clone()),
+            label: Arc::from(name.to_owned()),
             source_location: Some(String::new()),
             origin_file: Some(self.path.to_owned()),
             ..schema::Node::default()
@@ -294,9 +296,9 @@ impl<'t> Extractor<'t> {
         confidence: Confidence,
     ) -> Edge {
         Edge {
-            source: source.to_owned(),
-            target: target.to_owned(),
-            relation: "calls".to_owned(),
+            source: Arc::from(source.to_owned()),
+            target: Arc::from(target.to_owned()),
+            relation: Arc::from("calls".to_owned()),
             context: Some("call".to_owned()),
             confidence,
             confidence_score: Some(if confidence == Confidence::Inferred {
@@ -304,7 +306,7 @@ impl<'t> Extractor<'t> {
             } else {
                 1.0
             }),
-            source_file: self.path.to_owned(),
+            source_file: Arc::from(self.path.to_owned()),
             source_location: Some(format!("L{line}")),
             weight: Some(1.0),
             ..Edge::default()
@@ -351,7 +353,7 @@ impl<'t> Extractor<'t> {
 
     fn index_labels(&mut self) {
         for node in &self.nodes {
-            if !self.scope_parents.contains_key(&node.id) {
+            if !self.scope_parents.contains_key(node.id.as_ref()) {
                 continue;
             }
             let label = node
@@ -361,7 +363,7 @@ impl<'t> Extractor<'t> {
                 .to_owned();
             self.nested_labels
                 .entry(label)
-                .or_insert_with(|| node.id.clone());
+                .or_insert_with(|| node.id.to_string());
         }
     }
 

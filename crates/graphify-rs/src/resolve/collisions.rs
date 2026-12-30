@@ -13,14 +13,14 @@ pub fn disambiguate(corpus: &mut FileExtraction) {
         return;
     }
     for node in &mut corpus.nodes {
-        let key = (node.id.clone(), origin(node).to_owned());
+        let key = (node.id.to_string(), origin(node).to_owned());
         if let Some(id) = salted.get(&key) {
-            node.id.clone_from(id);
+            node.id = std::sync::Arc::from(id.as_str());
         }
     }
-    let rewrite = |id: &mut String, source_file: &str| {
-        if let Some(salted) = salted.get(&(id.clone(), source_file.to_owned())) {
-            id.clone_from(salted);
+    let rewrite = |id: &mut std::sync::Arc<str>, source_file: &str| {
+        if let Some(salted) = salted.get(&(id.to_string(), source_file.to_owned())) {
+            *id = std::sync::Arc::from(salted.as_str());
         }
     };
     for edge in &mut corpus.edges {

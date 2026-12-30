@@ -14,6 +14,7 @@ use crate::rust::syntax::{
 };
 use crate::rust::{Body, Extractor, Owner};
 use crate::schema::{Confidence, Edge, RawCall, RustReceiver};
+use std::sync::Arc;
 
 #[derive(Debug, Default)]
 pub struct Calls {
@@ -54,7 +55,7 @@ pub fn extract(file: &Extractor) -> Calls {
     for edge in walker.argument_edges {
         if walker
             .seen
-            .insert((edge.source.clone(), edge.target.clone()))
+            .insert((edge.source.to_string(), edge.target.to_string()))
         {
             walker.calls.edges.push(edge);
         }
@@ -68,15 +69,15 @@ impl<'e, 't> CallWalker<'e, 't> {
         let mut methods = HashMap::new();
         let mut data = HashSet::new();
         for node in &file.nodes {
-            let label = node.label.as_str();
+            let label = node.label.as_ref();
             let name = label.trim_matches(['(', ')']).trim_start_matches('.');
             if !label.starts_with('.') {
-                items.insert(name, node.id.as_str());
+                items.insert(name, node.id.as_ref());
             } else if label.ends_with(')') {
-                methods.insert(name, node.id.as_str());
+                methods.insert(name, node.id.as_ref());
             }
             if !label.ends_with([')', '!']) {
-                data.insert(node.id.as_str());
+                data.insert(node.id.as_ref());
             }
         }
         Self {
@@ -302,9 +303,9 @@ impl<'e, 't> CallWalker<'e, 't> {
 
     fn raw_call(&self, caller: &Caller<'e, 't>, callee: &str, line: usize) -> RawCall {
         RawCall {
-            caller_nid: caller.id.to_owned(),
-            callee: callee.to_owned(),
-            source_file: self.file.path.to_owned(),
+            caller_nid: Arc::from(caller.id.to_owned()),
+            callee: Arc::from(callee.to_owned()),
+            source_file: Arc::from(self.file.path.to_owned()),
             source_location: Some(format!("L{line}")),
             ..RawCall::default()
         }

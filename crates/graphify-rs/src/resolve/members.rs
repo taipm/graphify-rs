@@ -43,13 +43,13 @@ pub fn resolve(corpus: &FileExtraction) -> Vec<Edge> {
         } else {
             let declarations = named
                 .iter()
-                .filter(|node| contained.contains(node.id.as_str()))
+                .filter(|node| contained.contains(node.id.as_ref()))
                 .count();
             if declarations >= 2 { &[] } else { named }
         };
-        let owners = owners.iter().map(|node| node.id.as_str());
+        let owners = owners.iter().map(|node| node.id.as_ref());
         if let Some(target) = sole_method(&methods, owners, &raw_call.callee)
-            && target != raw_call.caller_nid
+            && target != raw_call.caller_nid.as_ref()
             && called.insert((&raw_call.caller_nid, target))
         {
             resolved.push(call_edge(raw_call, target, Confidence::Extracted));
@@ -64,12 +64,16 @@ pub fn method_index(corpus: &FileExtraction) -> MethodIndex<'_> {
         .iter()
         .map(|node| {
             let name = node.label.trim_matches(['(', ')']).trim_start_matches('.');
-            (node.id.as_str(), name)
+            (node.id.as_ref(), name)
         })
         .collect();
     let mut methods = MethodIndex::new();
-    for edge in corpus.edges.iter().filter(|edge| edge.relation == "method") {
-        if let Some(name) = names.get(edge.target.as_str()) {
+    for edge in corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation.as_ref() == "method")
+    {
+        if let Some(name) = names.get(edge.target.as_ref()) {
             methods
                 .entry((&edge.source, name))
                 .or_default()
@@ -83,8 +87,8 @@ pub fn edge_targets<'c>(corpus: &'c FileExtraction, relation: &str) -> HashSet<&
     corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == relation)
-        .map(|edge| edge.target.as_str())
+        .filter(|edge| edge.relation.as_ref() == relation)
+        .map(|edge| edge.target.as_ref())
         .collect()
 }
 
@@ -92,8 +96,8 @@ pub fn called_pairs(corpus: &FileExtraction) -> HashSet<(&str, &str)> {
     corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "calls")
-        .map(|edge| (edge.source.as_str(), edge.target.as_str()))
+        .filter(|edge| edge.relation.as_ref() == "calls")
+        .map(|edge| (edge.source.as_ref(), edge.target.as_ref()))
         .collect()
 }
 
