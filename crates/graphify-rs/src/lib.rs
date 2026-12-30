@@ -49,6 +49,7 @@ pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Ex
     crate::resolve::ts_parse::clear_parse_cache();
     let generation = crate::resolve::ts_parse::generation();
     let python_scope = python_scope(files);
+    let extract_started = std::time::Instant::now();
     let outcomes: Vec<(bool, Result<FileExtraction, String>)> = files
         .par_iter()
         .map(|file| {
@@ -56,6 +57,7 @@ pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Ex
             extract_cached(root, out_dir, file, &python_scope)
         })
         .collect();
+    crate::resolve::ts_ops::phase("extract", extract_started);
     let mut extractions = Vec::with_capacity(outcomes.len());
     let mut warnings = Vec::new();
     let mut extracted_files = 0;
@@ -70,7 +72,12 @@ pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Ex
     }
     crate::resolve::ts_parse::enter(generation);
     Extracted {
-        graph: build::build(vec![resolve::resolve(root, extractions)]),
+        graph: {
+            let started = std::time::Instant::now();
+            let graph = build::build(vec![resolve::resolve(root, extractions)]);
+            crate::resolve::ts_ops::phase("build", started);
+            graph
+        },
         warnings,
         extracted_files,
     }

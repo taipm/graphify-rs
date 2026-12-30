@@ -77,11 +77,13 @@ pub(super) fn local_imports(
     let exports = crate::resolve::ts_imports::exports(root, corpus);
     let files = crate::resolve::ts_imports::js_files(corpus);
     let generation = crate::resolve::ts_parse::generation();
+    let lookup = crate::resolve::ts_lookup::snapshot(corpus, &exports);
+    let index = crate::resolve::ts_resolve_index::current(corpus);
     let chunks: Vec<Vec<((String, String), String)>> = files
         .par_iter()
         .map(|path| {
             crate::resolve::ts_parse::enter(generation);
-            local_imports_in_file(root, corpus, &exports, path)
+            local_imports_in_file(root, &exports, lookup.as_ref(), index.as_ref(), path)
         })
         .collect();
     let mut locals = HashMap::new();
@@ -93,8 +95,9 @@ pub(super) fn local_imports(
 
 fn local_imports_in_file(
     root: &Path,
-    corpus: &FileExtraction,
     exports: &HashMap<(String, String), String>,
+    lookup: &crate::resolve::ts_lookup::Lookup,
+    index: &crate::resolve::ts_resolve_index::TsResolveIndex,
     path: &str,
 ) -> Vec<((String, String), String)> {
     let mut found = Vec::new();
@@ -114,7 +117,7 @@ fn local_imports_in_file(
                 crate::resolve::ts_parse::named_pairs(node, &source, "import_specifier")
             {
                 if let Some(id) = crate::resolve::ts_imports::lookup_export_ci(
-                    exports, corpus, &module, &imported,
+                    exports, lookup, index, &module, &imported,
                 ) {
                     found.push(((path.to_owned(), local), id));
                 }

@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use rayon::prelude::*;
+
 use crate::schema::{Confidence, Edge, FileExtraction};
 use crate::typescript::is_js_ts;
 
@@ -17,58 +19,59 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
         .raw_calls
         .retain(|call| !(is_js_ts(&call.source_file) && call.is_member_call));
     let index = MemberIndex::new(corpus);
-    let mut extra = Vec::new();
-    for call in pending {
-        crate::resolve::ts_ops::bump(1);
-        if call.receiver.as_deref() == Some("this")
-            && let Some(owner) = index.method_owner.get(call.caller_nid.as_ref())
-            && let Some(target) = index.inherited_method(owner, &call.callee)
-        {
-            extra.push(member_edge(&call, &target, Confidence::Extracted));
-            continue;
-        }
-        if call.receiver.as_deref() == Some("super")
-            && let Some(owner) = call.receiver_type.as_deref()
-            && let Some(base) = index.heritage.get(owner)
-            && let Some(target) = index
-                .shared
-                .methods
-                .get(&(base.clone(), call.callee.to_string()))
-        {
-            extra.push(member_edge(&call, target, Confidence::Extracted));
-            continue;
-        }
-        if let Some(receiver) = call.receiver.as_deref()
-            && receiver.chars().next().is_some_and(char::is_uppercase)
-            && let Some(class_id) = index
-                .class_in_file(&call.source_file, receiver)
-                .or_else(|| index.unique_class(receiver))
-            && let Some(target) = index
-                .shared
-                .methods
-                .get(&(class_id, call.callee.to_string()))
-        {
-            extra.push(member_edge(&call, target, Confidence::Extracted));
-            continue;
-        }
-        if let Some(receiver) = call.receiver.as_deref()
-            && let Some(target) = index.namespace_member(&call.source_file, receiver, &call.callee)
-        {
-            extra.push(member_edge(&call, &target, Confidence::Extracted));
-            continue;
-        }
-        if index.typed_scope(&call)
-            && let Some(type_name) = call.receiver_type.as_deref()
-            && let Some(type_id) = index.visible_type(&call.source_file, type_name)
-            && let Some(target) = index
-                .shared
-                .methods
-                .get(&(type_id, call.callee.to_string()))
-        {
-            extra.push(member_edge(&call, target, Confidence::Inferred));
-        }
-    }
+    let extra: Vec<Edge> = pending
+        .par_iter()
+        .filter_map(|call| resolve_member(&index, call))
+        .collect();
     corpus.edges.extend(extra);
+}
+
+fn resolve_member(index: &MemberIndex, call: &crate::schema::RawCall) -> Option<Edge> {
+    crate::resolve::ts_ops::bump(1);
+    if call.receiver.as_deref() == Some("this")
+        && let Some(owner) = index.method_owner.get(call.caller_nid.as_ref())
+        && let Some(target) = index.inherited_method(owner, &call.callee)
+    {
+        return Some(member_edge(call, &target, Confidence::Extracted));
+    }
+    if call.receiver.as_deref() == Some("super")
+        && let Some(owner) = call.receiver_type.as_deref()
+        && let Some(base) = index.heritage.get(owner)
+        && let Some(target) = index
+            .shared
+            .methods
+            .get(&(base.clone(), call.callee.to_string()))
+    {
+        return Some(member_edge(call, target, Confidence::Extracted));
+    }
+    if let Some(receiver) = call.receiver.as_deref()
+        && receiver.chars().next().is_some_and(char::is_uppercase)
+        && let Some(class_id) = index
+            .class_in_file(&call.source_file, receiver)
+            .or_else(|| index.unique_class(receiver))
+        && let Some(target) = index
+            .shared
+            .methods
+            .get(&(class_id, call.callee.to_string()))
+    {
+        return Some(member_edge(call, target, Confidence::Extracted));
+    }
+    if let Some(receiver) = call.receiver.as_deref()
+        && let Some(target) = index.namespace_member(&call.source_file, receiver, &call.callee)
+    {
+        return Some(member_edge(call, &target, Confidence::Extracted));
+    }
+    if index.typed_scope(call)
+        && let Some(type_name) = call.receiver_type.as_deref()
+        && let Some(type_id) = index.visible_type(&call.source_file, type_name)
+        && let Some(target) = index
+            .shared
+            .methods
+            .get(&(type_id, call.callee.to_string()))
+    {
+        return Some(member_edge(call, target, Confidence::Inferred));
+    }
+    None
 }
 
 struct MemberIndex {

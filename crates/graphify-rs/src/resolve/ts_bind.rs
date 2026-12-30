@@ -40,6 +40,8 @@ pub(super) fn retarget_named_imports(
         .iter()
         .map(|node| (node.id.as_ref(), node.label.trim_end_matches("()")))
         .collect();
+    let lookup = crate::resolve::ts_lookup::snapshot(corpus, symbols);
+    let index = crate::resolve::ts_resolve_index::current(corpus);
     for relation_pass in ["re_exports", "imports"] {
         for (path, specs) in files.iter().zip(specs_by_file.iter()) {
             let file_id = crate::ids::make_id(&[&crate::ids::file_stem(path)]);
@@ -48,8 +50,9 @@ pub(super) fn retarget_named_imports(
                     continue;
                 }
                 let provisional = crate::ids::make_id(&[&crate::ids::file_stem(module), name]);
-                let target = lookup_export_ci(symbols, corpus, module, name)
-                    .unwrap_or_else(|| provisional.clone());
+                let target =
+                    lookup_export_ci(symbols, lookup.as_ref(), index.as_ref(), module, name)
+                        .unwrap_or_else(|| provisional.clone());
                 stale.push((
                     path.clone(),
                     relation.clone(),

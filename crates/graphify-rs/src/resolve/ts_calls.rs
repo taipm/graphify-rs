@@ -2,6 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+
+use rayon::prelude::*;
 
 use crate::resolve::ts_call_index::{CallIndex, call_edge, import_index, imported, local_imports};
 use crate::schema::{Confidence, Edge, FileExtraction, RawCall};
@@ -21,40 +24,51 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
     let index = CallIndex::new(corpus);
     let mut extra = Vec::new();
     let mut sites = CallSites::new(&corpus.edges);
-    for call in pending {
-        crate::resolve::ts_ops::bump(1);
-        if call.is_member_call {
-            corpus.raw_calls.push(call);
-            continue;
-        }
-        if call.indirect {
-            if let Some(edge) = resolve_indirect(&call, &by_name, &imports, corpus, &index) {
-                extra.push(edge);
+    let resolved: Vec<ResolvedCall> = pending
+        .par_iter()
+        .map(|call| {
+            crate::resolve::ts_ops::bump(1);
+            if call.is_member_call {
+                return ResolvedCall::Member(call.clone());
             }
-            continue;
-        }
-        if let Some(edge) = resolve_one(&call, &by_name, &imports, &locals, corpus, &index) {
-            let site = sites.find(&corpus.edges, &extra, &edge, &call.callee, &index);
-            if let Some((from_extra, index)) = site {
-                let previous = if from_extra {
-                    &mut extra[index]
+            if call.indirect {
+                return resolve_indirect(call, &by_name, &imports, corpus, &index)
+                    .map(ResolvedCall::Indirect)
+                    .unwrap_or(ResolvedCall::None);
+            }
+            resolve_one(call, &by_name, &imports, &locals, corpus, &index)
+                .map(|edge| ResolvedCall::Direct(call.callee.clone(), edge))
+                .unwrap_or(ResolvedCall::None)
+        })
+        .collect();
+    for item in resolved {
+        match item {
+            ResolvedCall::Member(call) => corpus.raw_calls.push(call),
+            ResolvedCall::Indirect(edge) => extra.push(edge),
+            ResolvedCall::Direct(callee, edge) => {
+                let site = sites.find(&corpus.edges, &extra, &edge, &callee, &index);
+                if let Some((from_extra, slot)) = site {
+                    let previous = if from_extra {
+                        &mut extra[slot]
+                    } else {
+                        &mut corpus.edges[slot]
+                    };
+                    previous.target.clone_from(&edge.target);
+                    crate::build::fold_evidence(
+                        previous,
+                        std::iter::once(crate::schema::Evidence {
+                            confidence: edge.confidence,
+                            confidence_score: edge.confidence_score,
+                            source_file: edge.source_file.to_string(),
+                            source_location: edge.source_location.clone(),
+                        }),
+                    );
                 } else {
-                    &mut corpus.edges[index]
-                };
-                previous.target.clone_from(&edge.target);
-                crate::build::fold_evidence(
-                    previous,
-                    std::iter::once(crate::schema::Evidence {
-                        confidence: edge.confidence,
-                        confidence_score: edge.confidence_score,
-                        source_file: edge.source_file.to_string(),
-                        source_location: edge.source_location.clone(),
-                    }),
-                );
-            } else {
-                sites.push_extra(extra.len(), &edge);
-                extra.push(edge);
+                    sites.push_extra(extra.len(), &edge);
+                    extra.push(edge);
+                }
             }
+            ResolvedCall::None => {}
         }
     }
     corpus.edges.extend(extra);
@@ -281,6 +295,13 @@ fn provisional_site(seen: &Edge, edge: &Edge, callee: &str, index: &CallIndex) -
     }
     seen.target.as_ref() == crate::ids::make_id(&[callee])
         || index.file_nodes.contains(seen.target.as_ref())
+}
+
+enum ResolvedCall {
+    Member(RawCall),
+    Indirect(Edge),
+    Direct(Arc<str>, Edge),
+    None,
 }
 
 fn resolve_one(

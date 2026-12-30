@@ -9,12 +9,7 @@ const STRUCTURAL: [&str; 2] = ["method", "contains"];
 const USAGE: [&str; 4] = ["calls", "indirect_call", "references", "uses"];
 
 pub fn collapse(corpus: &mut FileExtraction) {
-    corpus.edges.sort_by(|a, b| {
-        a.source
-            .cmp(&b.source)
-            .then_with(|| a.target.cmp(&b.target))
-            .then_with(|| a.relation.cmp(&b.relation))
-    });
+    stable_sort(&mut corpus.edges);
     let mut kept: Vec<Edge> = Vec::new();
     let mut index: HashMap<(String, String), usize> = HashMap::new();
     for edge in corpus.edges.drain(..) {
@@ -97,6 +92,20 @@ fn wins(incoming: &Edge, existing: &Edge) -> bool {
         return true;
     }
     incoming.relation.as_ref() > existing.relation.as_ref()
+}
+
+fn stable_sort(edges: &mut Vec<Edge>) {
+    use rayon::prelude::*;
+    let mut keyed: Vec<(usize, Edge)> = std::mem::take(edges).into_iter().enumerate().collect();
+    keyed.par_sort_by(|left, right| {
+        left.1
+            .source
+            .cmp(&right.1.source)
+            .then_with(|| left.1.target.cmp(&right.1.target))
+            .then_with(|| left.1.relation.cmp(&right.1.relation))
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    edges.extend(keyed.into_iter().map(|(_, edge)| edge));
 }
 
 fn rank(confidence: Confidence) -> u8 {

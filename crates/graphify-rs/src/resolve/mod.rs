@@ -45,6 +45,7 @@ use crate::resolve::crates::Crates;
 use crate::schema::{FileExtraction, Origin, RustUseKind};
 
 pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction {
+    let merge_started = std::time::Instant::now();
     let mut corpus = FileExtraction::default();
     let node_cap = extractions.iter().map(|item| item.nodes.len()).sum();
     let edge_cap = extractions.iter().map(|item| item.edges.len()).sum();
@@ -85,37 +86,82 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
             .extend(extraction.python_unresolved);
         corpus.python_uses.extend(extraction.python_uses);
     }
+    ts_ops::phase("merge", merge_started);
+    let started = std::time::Instant::now();
     corpus.intern_strings();
+    ts_ops::phase("intern", started);
+    let started = std::time::Instant::now();
     let crates = Crates::new(root, &corpus.nodes);
+    ts_ops::phase("crates", started);
 
+    let started = std::time::Instant::now();
     blood_ids::remap_file_ids(&mut corpus);
+    ts_ops::phase("blood_ids", started);
+    let started = std::time::Instant::now();
     collisions::disambiguate(&mut corpus);
+    ts_ops::phase("collisions", started);
+    let started = std::time::Instant::now();
     let stubs = stubs::collect(&corpus);
+    ts_ops::phase("stubs_collect", started);
+    let started = std::time::Instant::now();
     modules::bind_imports(&mut corpus, &crates);
+    ts_ops::phase("modules", started);
+    let started = std::time::Instant::now();
     stubs::rewire(&mut corpus, &stubs, &crates, root);
+    ts_ops::phase("stubs_rewire", started);
+    let started = std::time::Instant::now();
     py_imports::bind(root, &mut corpus);
+    ts_ops::phase("py_imports", started);
     if crate::experimental_ts() {
+        let started = std::time::Instant::now();
         ts_imports::bind(root, &mut corpus);
+        ts_ops::phase("ts_imports", started);
+        let started = std::time::Instant::now();
         ts_calls::resolve(root, &mut corpus);
+        ts_ops::phase("ts_calls", started);
     }
+    let started = std::time::Instant::now();
     calls::resolve(&mut corpus, &crates);
+    ts_ops::phase("calls", started);
+    let started = std::time::Instant::now();
     py_uses::resolve(root, &mut corpus);
+    ts_ops::phase("py_uses", started);
+    let started = std::time::Instant::now();
     let resolved = members::resolve(&corpus);
     corpus.edges.extend(resolved);
+    ts_ops::phase("members", started);
+    let started = std::time::Instant::now();
     let resolved = associated::resolve(&corpus, &crates);
     corpus.edges.extend(resolved);
+    ts_ops::phase("associated", started);
+    let started = std::time::Instant::now();
     python::resolve(root, &mut corpus);
+    ts_ops::phase("python", started);
     if crate::experimental_ts() {
+        let started = std::time::Instant::now();
         typescript::resolve(root, &mut corpus);
+        ts_ops::phase("ts_members", started);
     }
+    let started = std::time::Instant::now();
     blood_dispatch::resolve(&mut corpus);
+    ts_ops::phase("blood_dispatch", started);
+    let started = std::time::Instant::now();
     blood_collapse::collapse(&mut corpus);
+    ts_ops::phase("blood_collapse", started);
+    let started = std::time::Instant::now();
     swift_merge::merge(&mut corpus);
+    ts_ops::phase("swift_merge", started);
+    let started = std::time::Instant::now();
     swift_members::resolve(&mut corpus);
+    ts_ops::phase("swift_members", started);
+    let started = std::time::Instant::now();
     swift_dispatch::resolve(&mut corpus);
+    ts_ops::phase("swift_dispatch", started);
 
+    let started = std::time::Instant::now();
     finish(&mut corpus);
     corpus.intern_strings();
+    ts_ops::phase("finish", started);
     corpus
 }
 
