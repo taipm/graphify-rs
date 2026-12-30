@@ -1,0 +1,13 @@
+namespace demo.cart
+
+pub struct Cart {
+    n: i64,
+}
+
+pub fn Cart.new(n: i64) -> Cart {
+    Cart { n: n }
+}
+
+pub fn total(c: Cart) -> i64 {
+    c.n
+}

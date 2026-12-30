@@ -29,6 +29,8 @@ pub fn language(path: &str) -> Option<Language> {
         Some(Language::Rust)
     } else if path.ends_with(".py") || path.ends_with(".pyi") {
         Some(Language::Python)
+    } else if path.ends_with(".blood") {
+        Some(Language::Blood)
     } else {
         None
     }

@@ -1,0 +1,6 @@
+Package {
+    name: "demo"
+    deps: [
+        { name: "std" }
+    ]
+}

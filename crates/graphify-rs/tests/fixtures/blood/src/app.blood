@@ -1,0 +1,6 @@
+namespace demo.app
+
+pub fn main() -> i64 {
+    let c = demo.cart.Cart.new(2)
+    demo.cart.total(c)
+}

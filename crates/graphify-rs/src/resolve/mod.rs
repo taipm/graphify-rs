@@ -1,6 +1,8 @@
 // Ported from graphify/extract.py:15595-15695 and graphify/extract.py:16565-16586
 
 mod associated;
+mod blood_collapse;
+mod blood_dispatch;
 mod calls;
 mod collisions;
 mod crates;
@@ -48,6 +50,8 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     let resolved = associated::resolve(&corpus, &crates);
     corpus.edges.extend(resolved);
     python::resolve(root, &mut corpus);
+    blood_dispatch::resolve(&mut corpus);
+    blood_collapse::collapse(&mut corpus);
 
     finish(&mut corpus);
     corpus
