@@ -3,38 +3,9 @@
 use tree_sitter::Node;
 
 use crate::rust::names::PRIMITIVE_TYPES;
-
-pub fn text<'t>(node: Node<'t>, source: &'t str) -> &'t str {
-    source.get(node.byte_range()).unwrap_or_default()
-}
-
-pub fn field_text<'t>(node: Node<'t>, field: &str, source: &'t str) -> Option<&'t str> {
-    node.child_by_field_name(field)
-        .map(|child| text(child, source))
-        .filter(|text| !text.is_empty())
-}
-
-pub fn line(node: Node) -> usize {
-    node.start_position().row + 1
-}
-
-pub fn children(node: Node) -> Vec<Node> {
-    node.children(&mut node.walk()).collect()
-}
-
-pub fn named_children(node: Node) -> Vec<Node> {
-    node.named_children(&mut node.walk()).collect()
-}
-
-pub fn child_of_kind<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
-    children(node)
-        .into_iter()
-        .find(|child| child.kind() == kind)
-}
-
-pub fn starts_uppercase(name: &str) -> bool {
-    name.chars().next().is_some_and(char::is_uppercase)
-}
+pub use crate::syntax::{
+    child_of_kind, children, field_text, line, named_children, starts_uppercase, text,
+};
 
 pub fn first_segment(path: &str) -> &str {
     let segment = path.split("::").next().unwrap_or_default();

@@ -7,7 +7,9 @@ pub mod graph;
 pub mod ids;
 pub mod resolve;
 pub mod rust;
+pub mod python;
 pub mod schema;
+mod syntax;
 
 use std::path::Path;
 

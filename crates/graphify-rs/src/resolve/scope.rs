@@ -2,7 +2,7 @@
 
 use crate::resolve::crates::Crates;
 use crate::resolve::paths::{file_name, parent, rust_stem};
-use crate::rust::starts_uppercase;
+use crate::syntax::starts_uppercase;
 use crate::schema::Node;
 
 const RELATIVE_ROOTS: [&str; 3] = ["crate", "super", "self"];

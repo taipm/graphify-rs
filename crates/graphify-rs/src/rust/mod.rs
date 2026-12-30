@@ -10,8 +10,6 @@ mod syntax;
 mod types;
 mod uses;
 
-pub(crate) use crate::rust::syntax::starts_uppercase;
-pub(crate) use crate::rust::uses::is_identifier;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;

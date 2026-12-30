@@ -7,6 +7,7 @@ use tree_sitter::Node;
 use crate::ids::make_id;
 use crate::rust::Extractor;
 use crate::rust::syntax::{child_of_kind, children, field_text, line, named_children, text};
+use crate::syntax::is_identifier;
 use crate::schema::{RustReexport, RustUse, RustUseKind, RustUsePath};
 
 struct Binding {
@@ -94,12 +95,6 @@ impl<'t> Extractor<'t> {
         });
         self.edges.push(edge);
     }
-}
-
-pub fn is_identifier(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with(char::is_numeric)
-        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
 fn leading_identifier(path: &str) -> &str {

@@ -8,7 +8,7 @@ use crate::resolve::crates::Crates;
 use crate::resolve::members::{MethodIndex, called_pairs, edge_targets, method_index, sole_method};
 use crate::resolve::paths::file_name;
 use crate::resolve::scope::{is_module_file, segments};
-use crate::rust::starts_uppercase;
+use crate::syntax::starts_uppercase;
 use crate::schema::{Confidence, Edge, FileExtraction, Node, RawCall, RustReceiver};
 
 pub fn resolve(corpus: &FileExtraction, crates: &Crates) -> Vec<Edge> {
