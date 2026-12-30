@@ -27,8 +27,8 @@ fn category_fixtures_match_upstream_graphs() {
         let golden: Value =
             serde_json::from_str(&fs::read_to_string(case.join("graph.golden.json")).unwrap())
                 .unwrap();
-        let node_diffs = field_diffs(&golden["nodes"], &ours["nodes"], &NODE_FIELDS);
-        let edge_diffs = field_diffs(&golden["links"], &ours["links"], &EDGE_FIELDS);
+        let node_diffs = json_diffs(&golden["nodes"], &ours["nodes"]);
+        let edge_diffs = json_diffs(&golden["links"], &ours["links"]);
         let _ = fs::remove_dir_all(&scratch);
         if !node_diffs.is_empty() || !edge_diffs.is_empty() || !extracted.warnings.is_empty() {
             failures.push(format!(
@@ -41,37 +41,18 @@ fn category_fixtures_match_upstream_graphs() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-const NODE_FIELDS: [&str; 6] = [
-    "id",
-    "label",
-    "source_file",
-    "source_location",
-    "file_type",
-    "metadata",
-];
-const EDGE_FIELDS: [&str; 8] = [
-    "source",
-    "target",
-    "relation",
-    "confidence",
-    "confidence_score",
-    "context",
-    "source_file",
-    "source_location",
-];
-
-fn field_diffs(golden: &Value, ours: &Value, fields: &[&str]) -> Vec<String> {
+fn json_diffs(golden: &Value, ours: &Value) -> Vec<String> {
     let records = |value: &Value| {
         let mut rows: Vec<String> = value
             .as_array()
             .unwrap()
             .iter()
             .map(|item| {
-                fields
-                    .iter()
-                    .map(|field| format!("{field}={}", item.get(*field).unwrap_or(&Value::Null)))
-                    .collect::<Vec<_>>()
-                    .join("|")
+                let mut item = item.clone();
+                if let Some(object) = item.as_object_mut() {
+                    object.remove("community");
+                }
+                item.to_string()
             })
             .collect();
         rows.sort();

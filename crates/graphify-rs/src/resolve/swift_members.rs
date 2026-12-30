@@ -74,7 +74,7 @@ pub fn resolve(corpus: &mut FileExtraction) {
         });
     }
     corpus.edges.extend(edges);
-    promote_same_file(corpus);
+    promote_explicit_same_file(corpus);
     resolve_bare(corpus);
     drop_unimported_stubs(corpus);
     rewire_unique_types(corpus);
@@ -82,7 +82,18 @@ pub fn resolve(corpus: &mut FileExtraction) {
     collapse_references(corpus);
 }
 
-fn promote_same_file(corpus: &mut FileExtraction) {
+fn promote_explicit_same_file(corpus: &mut FileExtraction) {
+    let explicit: HashSet<(String, String)> = corpus
+        .raw_calls
+        .iter()
+        .filter(|raw| raw.source_file.ends_with(".swift"))
+        .filter(|raw| !raw.is_member_call || raw.receiver.as_deref() == Some("self"))
+        .filter_map(|raw| {
+            raw.source_location
+                .clone()
+                .map(|location| (raw.caller_nid.clone(), location))
+        })
+        .collect();
     let files: HashMap<String, String> = corpus
         .nodes
         .iter()
@@ -96,6 +107,12 @@ fn promote_same_file(corpus: &mut FileExtraction) {
         .collect();
     for edge in &mut corpus.edges {
         if edge.relation != "calls" || !edge.source_file.ends_with(".swift") {
+            continue;
+        }
+        let Some(location) = edge.source_location.clone() else {
+            continue;
+        };
+        if !explicit.contains(&(edge.source.clone(), location)) {
             continue;
         }
         let same_file = files

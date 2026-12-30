@@ -26,6 +26,7 @@ use crate::schema::{FileExtraction, GraphJson};
 pub struct Extracted {
     pub graph: GraphJson,
     pub warnings: Vec<String>,
+    pub extracted_files: usize,
 }
 
 pub fn extract_graph(root: &Path, files: &[SourceFile]) -> Extracted {
@@ -34,13 +35,17 @@ pub fn extract_graph(root: &Path, files: &[SourceFile]) -> Extracted {
 
 pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Extracted {
     let python_scope = python_scope(files);
-    let outcomes: Vec<Result<FileExtraction, String>> = files
+    let outcomes: Vec<(bool, Result<FileExtraction, String>)> = files
         .par_iter()
         .map(|file| extract_cached(root, out_dir, file, &python_scope))
         .collect();
     let mut extractions = Vec::with_capacity(outcomes.len());
     let mut warnings = Vec::new();
-    for outcome in outcomes {
+    let mut extracted_files = 0;
+    for (extracted, outcome) in outcomes {
+        if extracted {
+            extracted_files += 1;
+        }
         match outcome {
             Ok(extraction) => extractions.push(extraction),
             Err(warning) => warnings.push(warning),
@@ -49,6 +54,7 @@ pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Ex
     Extracted {
         graph: build::build(vec![resolve::resolve(root, extractions)]),
         warnings,
+        extracted_files,
     }
 }
 
@@ -57,9 +63,9 @@ fn extract_cached(
     out_dir: &Path,
     file: &SourceFile,
     python_scope: &str,
-) -> Result<FileExtraction, String> {
+) -> (bool, Result<FileExtraction, String>) {
     let Ok(bytes) = std::fs::read(root.join(&file.path)) else {
-        return extract_file(root, file);
+        return (true, extract_file(root, file));
     };
     let scope = if file.language == crate::discover::Language::Python {
         python_scope
@@ -67,9 +73,12 @@ fn extract_cached(
         ""
     };
     if let Some(cached) = cache::load(out_dir, &file.path, file.language, &bytes, scope) {
-        return Ok(cached);
+        return (false, Ok(cached));
     }
-    let extraction = extract::extract_bytes(root, file, &bytes)?;
+    let extraction = match extract::extract_bytes(root, file, &bytes) {
+        Ok(extraction) => extraction,
+        Err(warning) => return (true, Err(warning)),
+    };
     cache::store(
         out_dir,
         &file.path,
@@ -78,7 +87,7 @@ fn extract_cached(
         scope,
         &extraction,
     );
-    Ok(extraction)
+    (true, Ok(extraction))
 }
 
 fn python_scope(files: &[SourceFile]) -> String {

@@ -57,16 +57,22 @@ pub fn merge(corpus: &mut FileExtraction) {
         strip_marks(corpus);
         return;
     }
-    for edge in &mut corpus.edges {
+    let mut edges = Vec::with_capacity(corpus.edges.len());
+    for mut edge in corpus.edges.drain(..) {
+        let rewritten = rewrite.contains_key(&edge.source) || rewrite.contains_key(&edge.target);
         if let Some(target) = rewrite.get(&edge.source) {
             edge.source.clone_from(target);
         }
         if let Some(target) = rewrite.get(&edge.target) {
             edge.target.clone_from(target);
         }
+        if rewritten && edge.source == edge.target {
+            continue;
+        }
+        edges.push(edge);
     }
+    corpus.edges = edges;
     corpus.nodes.retain(|node| !rewrite.contains_key(&node.id));
-    corpus.edges.retain(|edge| edge.source != edge.target);
     collapse_shadowed_contains(corpus);
     strip_marks(corpus);
 }

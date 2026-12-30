@@ -31,55 +31,31 @@ fn fixture_copy(name: &str) -> PathBuf {
     root
 }
 
-fn graphify_logged(args: &[&str], log: Option<&Path>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_graphify-rs"));
-    command.args(args);
-    if let Some(log) = log {
-        command.env("GRAPHIFY_RS_EXTRACT_LOG", log);
-    }
-    command.output().unwrap()
-}
-
-fn extract_count(log: &Path) -> usize {
-    fs::read_to_string(log)
-        .unwrap_or_default()
-        .lines()
-        .filter(|line| !line.is_empty())
-        .count()
+fn graphify(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_graphify-rs"))
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 fn extract(root: &Path, out: &Path) -> Vec<u8> {
-    extract_logged(root, out, None)
-}
-
-fn extract_logged(root: &Path, out: &Path, log: Option<&Path>) -> Vec<u8> {
-    let output = graphify_logged(
-        &[
-            "extract",
-            root.to_str().unwrap(),
-            "--out",
-            out.to_str().unwrap(),
-        ],
-        log,
-    );
+    let output = graphify(&[
+        "extract",
+        root.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
     assert!(output.status.success(), "{output:?}");
     fs::read(out.join("graph.json")).unwrap()
 }
 
 fn update(root: &Path, out: &Path) -> Vec<u8> {
-    update_logged(root, out, None)
-}
-
-fn update_logged(root: &Path, out: &Path, log: Option<&Path>) -> Vec<u8> {
-    let output = graphify_logged(
-        &[
-            "update",
-            root.to_str().unwrap(),
-            "--out",
-            out.to_str().unwrap(),
-        ],
-        log,
-    );
+    let output = graphify(&[
+        "update",
+        root.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
     assert!(output.status.success(), "{output:?}");
     fs::read(out.join("graph.json")).unwrap()
 }
@@ -156,12 +132,11 @@ fn unchanged_update_reextracts_nothing() {
         &root.join("swift"),
     );
     let out = parent.join("out");
-    let log = parent.join("extract.log");
-    extract_logged(&root, &out, Some(&log));
-    assert!(extract_count(&log) > 0);
-    fs::write(&log, "").unwrap();
-    update_logged(&root, &out, Some(&log));
-    assert_eq!(extract_count(&log), 0);
+    let files = graphify_rs::discover::discover(&root).files;
+    let first = graphify_rs::extract_graph_in(&root, &files, &out);
+    assert!(first.extracted_files > 0);
+    let second = graphify_rs::extract_graph_in(&root, &files, &out);
+    assert_eq!(second.extracted_files, 0);
     fs::remove_dir_all(parent).unwrap();
 }
 

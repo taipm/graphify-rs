@@ -187,6 +187,32 @@ fn receiver_name(node: Node<'_>, source: &str) -> Option<String> {
     if node.kind() != "navigation_expression" {
         return None;
     }
+    let mut names = Vec::new();
+    let mut stack = vec![node];
+    let mut complete = true;
+    while let Some(child) = stack.pop() {
+        if child.kind() == "simple_identifier" {
+            names.push(text(child, source));
+        } else if matches!(child.kind(), "navigation_expression" | "navigation_suffix") {
+            let mut named: Vec<_> = children(child)
+                .into_iter()
+                .filter(|part| part.is_named())
+                .collect();
+            named.reverse();
+            stack.extend(named);
+        } else {
+            complete = false;
+            break;
+        }
+    }
+    if complete
+        && !names.is_empty()
+        && names
+            .iter()
+            .all(|name| name.chars().next().is_some_and(char::is_uppercase))
+    {
+        return Some(names.join("."));
+    }
     let head = children(node).into_iter().next()?;
     if head.kind() == "simple_identifier" {
         return Some(text(head, source).to_owned());

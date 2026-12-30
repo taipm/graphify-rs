@@ -112,6 +112,7 @@ fn language_name(language: Language) -> &'static str {
     match language {
         Language::Rust => "rust",
         Language::Python => "python",
+        Language::Blood => "blood",
         Language::Swift => "swift",
     }
 }
