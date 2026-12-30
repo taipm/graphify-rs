@@ -108,22 +108,23 @@ pub fn type_parameters_in_scope<'t>(node: Node<'t>, source: &'t str) -> HashSet<
         .collect()
 }
 
-fn declared_parameter(parameter: Node) -> Option<Node> {
-    let unwrap = |node: Node| {
-        if node.kind() == "type" {
-            node.named_child(0)
-        } else {
-            Some(node)
-        }
-    };
-    let node = unwrap(parameter)?;
+fn declared_parameter(parameter: Node<'_>) -> Option<Node<'_>> {
+    let node = unwrap_type(parameter)?;
     match node.kind() {
         "identifier" => Some(node),
         "constrained_type" | "default_type" => {
-            unwrap(node.named_child(0)?).filter(|name| name.kind() == "identifier")
+            unwrap_type(node.named_child(0)?).filter(|name| name.kind() == "identifier")
         }
         "splat_type" | "dictionary_splat_type" => child_of_kind(node, "identifier"),
         _ => None,
+    }
+}
+
+fn unwrap_type(node: Node<'_>) -> Option<Node<'_>> {
+    if node.kind() == "type" {
+        node.named_child(0)
+    } else {
+        Some(node)
     }
 }
 

@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::discover::Language;
 use crate::resolve::crates::Crates;
 use crate::resolve::paths::language;
-use crate::syntax::is_identifier;
 use crate::schema::{Confidence, Edge, FileExtraction, FileType, Node};
+use crate::syntax::is_identifier;
 
 const SUPERTYPE_RELATIONS: [&str; 3] = ["inherits", "implements", "extends"];
 

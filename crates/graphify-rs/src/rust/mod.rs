@@ -10,7 +10,6 @@ mod syntax;
 mod types;
 mod uses;
 
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 

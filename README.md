@@ -9,8 +9,7 @@ cargo run -- extract <dir> [--out <output_dir>]
 ```
 
 This writes `<dir>/graphify-out/graph.json`, or `<output_dir>/graph.json` with `--out`, and prints its
-path. Rust files are fully extracted, with cross-file and cross-crate resolution; Python files are still
-one node each. The planned scope is in [docs/00-parity-matrix.md](docs/00-parity-matrix.md). A source
+path. Rust and Python files are extracted, with cross-file resolution for imports and calls. The planned scope is in [docs/00-parity-matrix.md](docs/00-parity-matrix.md). A source
 file that cannot be read as UTF-8 is skipped with a warning. Invalid arguments or a missing directory
 print a usage message and exit with a nonzero code.
 

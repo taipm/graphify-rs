@@ -5,7 +5,9 @@ use std::collections::HashSet;
 
 use tree_sitter::Node;
 
-use crate::syntax::{child_of_kind, children, field_text, fields, named_children, text, walk_below};
+use crate::syntax::{
+    child_of_kind, children, field_text, fields, named_children, text, walk_below,
+};
 
 pub type Names<'t> = HashSet<&'t str>;
 

@@ -5,9 +5,9 @@ pub mod extract;
 pub mod grammars;
 pub mod graph;
 pub mod ids;
+pub mod python;
 pub mod resolve;
 pub mod rust;
-pub mod python;
 pub mod schema;
 mod syntax;
 

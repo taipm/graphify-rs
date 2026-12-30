@@ -176,8 +176,7 @@ impl<'t> ReceiverGuard<'t> {
                 targets.insert(name);
             }
             "named_expression" => {
-                is_understood =
-                    self.target_names(node.child_by_field_name("name"), &mut targets);
+                is_understood = self.target_names(node.child_by_field_name("name"), &mut targets);
             }
             "with_item" => {
                 let value = node.child_by_field_name("value");
@@ -187,8 +186,7 @@ impl<'t> ReceiverGuard<'t> {
                 is_understood = alias.is_none() || self.target_names(alias, &mut targets);
             }
             "as_pattern" if parent.kind() == "except_clause" => {
-                is_understood =
-                    self.target_names(node.child_by_field_name("alias"), &mut targets);
+                is_understood = self.target_names(node.child_by_field_name("alias"), &mut targets);
             }
             "delete_statement" => {
                 for item in named_children(node) {

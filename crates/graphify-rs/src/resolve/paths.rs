@@ -27,7 +27,7 @@ pub fn rust_stem(path: &str) -> Option<&str> {
 pub fn language(path: &str) -> Option<Language> {
     if path.ends_with(".rs") {
         Some(Language::Rust)
-    } else if path.ends_with(".py") {
+    } else if path.ends_with(".py") || path.ends_with(".pyi") {
         Some(Language::Python)
     } else {
         None

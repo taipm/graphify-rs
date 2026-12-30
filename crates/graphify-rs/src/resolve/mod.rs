@@ -8,6 +8,11 @@ mod members;
 mod modules;
 mod paths;
 mod proximity;
+mod py_calls;
+mod py_collapse;
+mod py_imports;
+mod py_members;
+mod python;
 mod scope;
 mod stubs;
 
@@ -36,6 +41,7 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     corpus.edges.extend(resolved);
     let resolved = associated::resolve(&corpus, &crates);
     corpus.edges.extend(resolved);
+    python::resolve(root, &mut corpus);
 
     finish(&mut corpus);
     corpus

@@ -150,6 +150,16 @@ pub struct Edge {
     pub weight: Option<f64>,
     #[serde(skip)]
     pub rust_use: Option<RustUse>,
+    #[serde(
+        rename = "_python_reexport_names",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    pub python_reexport_names: Vec<String>,
+    #[serde(skip)]
+    pub python_import: Option<PythonImport>,
+    #[serde(skip)]
+    pub local_alias: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +189,10 @@ pub struct RawCall {
     pub receiver_type: Option<String>,
     pub context: Option<String>,
     pub rust_receiver: Option<RustReceiver>,
+    pub python_receiver_local: bool,
+    pub python_receiver_shadowed: Option<bool>,
+    pub python_dotted_receiver: Option<String>,
+    pub python_ctor_receiver: Option<String>,
     pub source_file: String,
     pub source_location: Option<String>,
 }
@@ -187,6 +201,14 @@ pub struct RawCall {
 pub struct RustModule {
     pub file: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PythonImport {
+    pub module: String,
+    pub bindings: Vec<(String, String)>,
+    pub module_binding: bool,
+    pub target_file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

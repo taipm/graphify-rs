@@ -7,8 +7,8 @@ use tree_sitter::Node;
 use crate::ids::make_id;
 use crate::rust::Extractor;
 use crate::rust::syntax::{child_of_kind, children, field_text, line, named_children, text};
-use crate::syntax::is_identifier;
 use crate::schema::{RustReexport, RustUse, RustUseKind, RustUsePath};
+use crate::syntax::is_identifier;
 
 struct Binding {
     written: String,

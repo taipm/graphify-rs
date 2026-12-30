@@ -52,7 +52,7 @@ pub fn class_ref<'t>(node: Node<'t>, source: &'t str) -> Option<&'t str> {
             "subscript" => {
                 let value = node.child_by_field_name("value")?;
                 let argument = sole(fields(node, "subscript"))?;
-                Some(argument).filter(|_| last_part(text(value, source)) == "Optional")?
+                (last_part(text(value, source)) == "Optional").then_some(argument)?
             }
             "generic_type" => match named_children(node).as_slice() {
                 [head, arguments]

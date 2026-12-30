@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::build::fold_evidence;
 use crate::builtins::LANGUAGE_GLOBALS;
 use crate::discover::Language;
+use crate::python::BUILTIN_NAMES;
 use crate::resolve::crates::Crates;
 use crate::resolve::paths::{file_name, language};
 use crate::resolve::proximity::closest;
@@ -111,6 +112,11 @@ impl<'c> CallResolver<'c> {
     fn resolve(&mut self, raw_call: &'c RawCall) {
         let callee = raw_call.callee.as_str();
         if raw_call.is_member_call || LANGUAGE_GLOBALS.contains(&callee) {
+            return;
+        }
+        if language(&raw_call.source_file) == Some(Language::Python)
+            && BUILTIN_NAMES.contains(&callee)
+        {
             return;
         }
         let Some(candidates) = self.by_name.get(callee) else {

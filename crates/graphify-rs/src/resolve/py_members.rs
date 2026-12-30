@@ -1,0 +1,313 @@
+// Ported from graphify/extract.py:6908-7466
+
+use std::collections::{HashMap, HashSet};
+
+use crate::resolve::calls::call_edge;
+use crate::schema::{Confidence, FileExtraction, Node};
+
+pub fn resolve(corpus: &mut FileExtraction) {
+    let nodes: HashMap<&str, &Node> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut class_ids: HashMap<String, Vec<String>> = HashMap::new();
+    let mut methods: HashMap<(String, String), Vec<String>> = HashMap::new();
+    let mut owner_of = HashMap::new();
+    let mut inherits: HashMap<String, Vec<String>> = HashMap::new();
+    for edge in corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation == "inherits")
+    {
+        inherits
+            .entry(edge.source.clone())
+            .or_default()
+            .push(edge.target.clone());
+    }
+    for edge in corpus.edges.iter().filter(|edge| edge.relation == "method") {
+        owner_of.insert(edge.target.clone(), edge.source.clone());
+        if let Some(class) = nodes.get(edge.source.as_str())
+            && is_python(&class.source_file)
+        {
+            class_ids
+                .entry(fold(&class.label))
+                .or_default()
+                .push(edge.source.clone());
+        }
+        if let Some(method) = nodes.get(edge.target.as_str()) {
+            methods
+                .entry((edge.source.clone(), fold(&method.label)))
+                .or_default()
+                .push(edge.target.clone());
+        }
+    }
+    for ids in class_ids.values_mut() {
+        ids.sort();
+        ids.dedup();
+    }
+    let mut contains: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
+    let mut file_of = HashMap::new();
+    for edge in corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation == "contains")
+    {
+        if let Some(child) = nodes.get(edge.target.as_str()) {
+            contains
+                .entry(edge.source.clone())
+                .or_default()
+                .entry(fold(&child.label))
+                .or_default()
+                .push(edge.target.clone());
+            file_of.insert(edge.target.clone(), edge.source.clone());
+        }
+    }
+    let mut imported: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut aliases: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut reexports: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
+    for edge in &corpus.edges {
+        if matches!(edge.relation.as_str(), "imports" | "imports_from") {
+            imported
+                .entry(edge.source.clone())
+                .or_default()
+                .insert(edge.target.clone());
+            if let Some(alias) = &edge.local_alias {
+                aliases
+                    .entry(edge.source.clone())
+                    .or_default()
+                    .insert(edge.target.clone(), fold(alias));
+            }
+        }
+        if edge.relation == "imports" {
+            for name in &edge.python_reexport_names {
+                reexports
+                    .entry(edge.source.clone())
+                    .or_default()
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(edge.target.clone());
+            }
+        }
+    }
+    let mut existing: HashSet<(String, String)> = corpus
+        .edges
+        .iter()
+        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .collect();
+    let mut extra = Vec::new();
+    for raw in &corpus.raw_calls {
+        if !raw.is_member_call || !is_python(&raw.source_file) {
+            continue;
+        }
+        let Some(callee) = Some(raw.callee.as_str()).filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        if matches!(raw.receiver.as_deref(), Some("self" | "cls" | "super")) {
+            if let Some(owner) = owner_of.get(&raw.caller_nid) {
+                let target = method_of(&methods, &nodes, owner, callee)
+                    .or_else(|| inherited_method(&methods, &nodes, &inherits, owner, callee));
+                if let Some(target) = target
+                    && existing.insert((raw.caller_nid.clone(), target.clone()))
+                {
+                    extra.push(call_edge(raw, &target, Confidence::Extracted));
+                }
+            }
+            continue;
+        }
+        if let Some(receiver_type) = raw.receiver_type.as_deref()
+            && let Some(classes) = class_ids.get(&fold(receiver_type))
+            && classes.len() == 1
+            && let Some(target) = method_of(&methods, &nodes, &classes[0], callee)
+            && existing.insert((raw.caller_nid.clone(), target.clone()))
+        {
+            extra.push(call_edge(raw, &target, Confidence::Inferred));
+            continue;
+        }
+        let Some(receiver) = raw.receiver.as_deref() else {
+            continue;
+        };
+        if raw.python_receiver_local
+            && !imported_receiver(&imported, &raw.caller_nid, receiver, &file_of, &owner_of)
+        {
+            continue;
+        };
+        if receiver.chars().next().is_some_and(char::is_uppercase) {
+            let Some(classes) = class_ids.get(&fold(receiver)).filter(|ids| ids.len() == 1) else {
+                continue;
+            };
+            if let Some(target) = method_of(&methods, &nodes, &classes[0], callee)
+                && existing.insert((raw.caller_nid.clone(), target.clone()))
+            {
+                extra.push(call_edge(raw, &target, Confidence::Extracted));
+            }
+            continue;
+        }
+        let Some(caller_file) = file_node(&raw.caller_nid, &file_of, &owner_of) else {
+            continue;
+        };
+        let rkey = fold(receiver);
+        let modules: Vec<&String> = imported
+            .get(&caller_file)
+            .into_iter()
+            .flatten()
+            .filter(|target| contains.contains_key(*target) || reexports.contains_key(*target))
+            .filter(|target| {
+                module_key(nodes.get(target.as_str()).copied()) == rkey
+                    || aliases.get(&caller_file).and_then(|map| map.get(*target)) == Some(&rkey)
+            })
+            .collect();
+        if modules.len() != 1 {
+            let external: Vec<String> = imported
+                .get(&caller_file)
+                .into_iter()
+                .flatten()
+                .filter(|target| {
+                    target.as_str() == receiver
+                        || nodes.get(target.as_str()).is_some_and(|node| {
+                            node.source_file.is_empty() && node.label == receiver
+                        })
+                })
+                .cloned()
+                .collect();
+            if external.len() == 1
+                && raw.python_receiver_shadowed == Some(false)
+                && existing.insert((raw.caller_nid.clone(), external[0].clone()))
+            {
+                extra.push(call_edge(raw, &external[0], Confidence::Extracted));
+            }
+            continue;
+        }
+        if let Some(target) = module_member(&contains, &reexports, modules[0], callee)
+            && existing.insert((raw.caller_nid.clone(), target.clone()))
+        {
+            extra.push(call_edge(raw, &target, Confidence::Extracted));
+        }
+    }
+    corpus.edges.extend(extra);
+}
+
+fn method_of(
+    methods: &HashMap<(String, String), Vec<String>>,
+    nodes: &HashMap<&str, &Node>,
+    class: &str,
+    callee: &str,
+) -> Option<String> {
+    let hits = methods.get(&(class.to_owned(), fold(callee)))?;
+    let exact: Vec<&String> = hits
+        .iter()
+        .filter(|id| {
+            nodes.get(id.as_str()).is_some_and(|node| {
+                node.label
+                    .trim()
+                    .trim_start_matches('.')
+                    .trim_end_matches("()")
+                    == callee
+            })
+        })
+        .collect();
+    let chosen = if hits.len() > 1 {
+        exact
+    } else {
+        hits.iter().collect()
+    };
+    (chosen.len() == 1).then(|| chosen[0].clone())
+}
+
+fn inherited_method(
+    methods: &HashMap<(String, String), Vec<String>>,
+    nodes: &HashMap<&str, &Node>,
+    inherits: &HashMap<String, Vec<String>>,
+    owner: &str,
+    callee: &str,
+) -> Option<String> {
+    let mut current = owner.to_owned();
+    let mut seen = HashSet::new();
+    while seen.insert(current.clone()) {
+        let bases = inherits.get(&current)?;
+        if bases.len() != 1 {
+            return None;
+        }
+        current = bases[0].clone();
+        if let Some(target) = method_of(methods, nodes, &current, callee) {
+            return Some(target);
+        }
+    }
+    None
+}
+
+fn module_member(
+    contains: &HashMap<String, HashMap<String, Vec<String>>>,
+    reexports: &HashMap<String, HashMap<String, HashSet<String>>>,
+    module: &str,
+    callee: &str,
+) -> Option<String> {
+    if let Some(exported) = reexports.get(module).and_then(|names| names.get(callee)) {
+        let targets: Vec<&String> = exported.iter().collect();
+        return (targets.len() == 1).then(|| targets[0].clone());
+    }
+    let children = contains.get(module)?.get(&fold(callee))?;
+    (children.len() == 1).then(|| children[0].clone())
+}
+
+fn file_node(
+    caller: &str,
+    file_of: &HashMap<String, String>,
+    owner_of: &HashMap<String, String>,
+) -> Option<String> {
+    let mut current = caller.to_owned();
+    let mut seen = HashSet::new();
+    let mut parent = None;
+    while seen.insert(current.clone()) {
+        let up = file_of.get(&current).or_else(|| owner_of.get(&current));
+        let Some(up) = up else {
+            return Some(current);
+        };
+        parent = Some(current.clone());
+        current = up.clone();
+    }
+    parent
+}
+
+fn imported_receiver(
+    imported: &HashMap<String, HashSet<String>>,
+    caller: &str,
+    receiver: &str,
+    file_of: &HashMap<String, String>,
+    owner_of: &HashMap<String, String>,
+) -> bool {
+    file_node(caller, file_of, owner_of)
+        .and_then(|file| imported.get(&file).cloned())
+        .is_some_and(|targets| targets.iter().any(|target| target == receiver))
+}
+
+fn module_key(node: Option<&Node>) -> String {
+    let Some(node) = node else {
+        return String::new();
+    };
+    let name = node
+        .source_file
+        .rsplit('/')
+        .next()
+        .unwrap_or(&node.source_file);
+    let stem = name
+        .strip_suffix(".py")
+        .or_else(|| name.strip_suffix(".pyi"))
+        .unwrap_or(name);
+    if stem == "__init__" {
+        return String::new();
+    }
+    fold(stem)
+}
+
+fn fold(label: &str) -> String {
+    label
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn is_python(path: &str) -> bool {
+    path.ends_with(".py") || path.ends_with(".pyi")
+}

@@ -154,9 +154,7 @@ pub fn fixture_parameters<'t>(function: Node<'t>, source: &'t str) -> Names<'t> 
                 "named_expression" => {
                     assignment_targets(node.child_by_field_name("name"), source, &mut rebound);
                 }
-                "as_pattern_target"
-                | "global_statement"
-                | "nonlocal_statement"
+                "as_pattern_target" | "global_statement" | "nonlocal_statement"
                 | "delete_statement" => rebound.extend(identifiers(node, source)),
                 _ => {}
             }
