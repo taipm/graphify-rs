@@ -152,13 +152,13 @@ pub fn resolve(corpus: &mut FileExtraction) {
         };
         let rkey = fold(receiver);
         let modules: Vec<&String> = imported
-            .get(&caller_file)
+            .get(caller_file)
             .into_iter()
             .flatten()
             .filter(|target| contains.contains_key(*target) || reexports.contains_key(*target))
             .filter(|target| {
                 module_key(nodes.get(target.as_str()).copied()) == rkey
-                    || aliases.get(&caller_file).and_then(|map| map.get(*target)) == Some(&rkey)
+                    || aliases.get(caller_file).and_then(|map| map.get(*target)) == Some(&rkey)
             })
             .collect();
         if modules.len() != 1 {
@@ -315,21 +315,21 @@ fn module_member(
     (children.len() == 1).then(|| children[0].clone())
 }
 
-fn file_node(
-    caller: &str,
-    file_of: &HashMap<String, String>,
-    owner_of: &HashMap<String, String>,
-) -> Option<String> {
-    let mut current = caller.to_owned();
+fn file_node<'a>(
+    caller: &'a str,
+    file_of: &'a HashMap<String, String>,
+    owner_of: &'a HashMap<String, String>,
+) -> Option<&'a str> {
+    let mut current = caller;
     let mut seen = HashSet::new();
     let mut parent = None;
-    while seen.insert(current.clone()) {
-        let up = file_of.get(&current).or_else(|| owner_of.get(&current));
+    while seen.insert(current) {
+        let up = file_of.get(current).or_else(|| owner_of.get(current));
         let Some(up) = up else {
             return Some(current);
         };
-        parent = Some(current.clone());
-        current = up.clone();
+        parent = Some(current);
+        current = up.as_str();
     }
     parent
 }
@@ -342,8 +342,8 @@ fn imported_receiver(
     owner_of: &HashMap<String, String>,
 ) -> bool {
     file_node(caller, file_of, owner_of)
-        .and_then(|file| imported.get(&file).cloned())
-        .is_some_and(|targets| targets.iter().any(|target| target == receiver))
+        .and_then(|file| imported.get(file))
+        .is_some_and(|targets| targets.contains(receiver))
 }
 
 fn module_key(node: Option<&Node>) -> String {

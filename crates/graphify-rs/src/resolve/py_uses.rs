@@ -1,48 +1,25 @@
 // Ported from graphify/extractors/resolution.py:4870-5071
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::collections::HashMap;
 use std::path::Path;
 
 use rayon::prelude::*;
 
-use tree_sitter::{Node, Parser};
-
-use crate::grammars::Grammar;
+use crate::python::use_facts::PythonUseFacts;
 use crate::schema::{Confidence, Edge, FileExtraction};
-use crate::syntax::{children, text};
 
-pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
-    let files: HashSet<String> = corpus
-        .nodes
-        .iter()
-        .filter(|node| is_python(&node.source_file))
-        .map(|node| node.source_file.clone())
-        .collect();
+pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
     let index = Index::build(corpus);
     let owners = owner_index(corpus);
-    let mut paths: Vec<String> = files.into_iter().collect();
+    let facts = crate::python::use_facts::take_all();
+    let mut paths: Vec<String> = facts.keys().cloned().collect();
     paths.sort();
     let extra: Vec<Edge> = paths
         .par_iter()
-        .map_init(
-            || {
-                let mut parser = Parser::new();
-                let ready = parser.set_language(&Grammar::Python.into()).is_ok();
-                (parser, ready)
-            },
-            |(parser, ready), path| {
-                if *ready {
-                    file_uses(root, path, &index, &owners, parser)
-                } else {
-                    Vec::new()
-                }
-            },
-        )
-        .flatten()
+        .filter_map(|path| facts.get(path).map(|file| (path, file)))
+        .flat_map(|(path, file)| file_uses(path, file, &index, &owners))
         .collect();
     corpus.edges.extend(extra);
-    crate::python::clear_parsed();
 }
 
 fn owner_index(corpus: &FileExtraction) -> HashMap<String, HashMap<(String, String), String>> {
@@ -116,47 +93,25 @@ impl Index {
 }
 
 fn file_uses(
-    root: &Path,
     path: &str,
+    facts: &PythonUseFacts,
     index: &Index,
     owners: &HashMap<String, HashMap<(String, String), String>>,
-    parser: &mut Parser,
 ) -> Vec<Edge> {
-    let Ok(source) = fs::read_to_string(root.join(path)) else {
-        return Vec::new();
-    };
-    let padded;
-    let source = if source.is_empty() || source.ends_with('\n') {
-        source.as_str()
-    } else {
-        padded = format!("{source}\n");
-        padded.as_str()
-    };
-    let cached = crate::python::take_parsed(path);
-    let parsed;
-    let (source, tree) = if let Some((cached_source, cached_tree)) = cached.as_ref() {
-        (cached_source.as_str(), cached_tree)
-    } else {
-        let Some(tree) = parser.parse(source, None) else {
-            return Vec::new();
-        };
-        parsed = tree;
-        (source, &parsed)
-    };
-    let targets = import_targets(path, tree.root_node(), source, index);
+    let targets = import_targets(path, facts, index);
     if targets.is_empty() {
         return Vec::new();
     }
-    let owners = mapped_owners(tree.root_node(), source, path, owners);
+    let owners = mapped_owners(path, facts, owners);
     let mut first: HashMap<(String, String), usize> = HashMap::new();
-    collect(
-        tree.root_node(),
-        source,
-        &targets,
-        &owners,
-        &mut first,
-        false,
-    );
+    for name in &facts.names {
+        if let Some(target) = targets.get(&name.name)
+            && let Some(owner) = owner_of(name.start, &owners)
+            && owner != *target
+        {
+            first.entry((owner, target.clone())).or_insert(name.line);
+        }
+    }
     first
         .into_iter()
         .filter(|((_, target), _)| !target.is_empty())
@@ -174,65 +129,27 @@ fn file_uses(
         .collect()
 }
 
-fn import_targets(path: &str, root: Node, source: &str, index: &Index) -> HashMap<String, String> {
+fn import_targets(path: &str, facts: &PythonUseFacts, index: &Index) -> HashMap<String, String> {
     let mut targets = HashMap::new();
-    collect_imports(
-        root,
-        source,
-        path,
-        &index.by_stem,
-        &index.bare,
-        &index.suffix,
-        &mut targets,
-    );
-    targets
-}
-
-fn collect_imports(
-    node: Node,
-    source: &str,
-    path: &str,
-    by_stem: &HashMap<String, HashMap<String, String>>,
-    bare: &HashMap<String, String>,
-    suffix: &HashMap<String, Vec<String>>,
-    targets: &mut HashMap<String, String>,
-) {
-    if node.kind() == "import_from_statement"
-        && let Some(module) = node.child_by_field_name("module_name")
-    {
-        let raw = text(module, source);
-        if let Some(stem) = resolve_stem(raw, path, by_stem, bare, suffix) {
-            for child in children(node) {
-                let (imported, local) = match child.kind() {
-                    "dotted_name" | "identifier" => {
-                        let name = text(child, source);
-                        (name, name)
-                    }
-                    "aliased_import" => {
-                        let imported = child
-                            .child_by_field_name("name")
-                            .map(|name| text(name, source))
-                            .unwrap_or("");
-                        let local = child
-                            .child_by_field_name("alias")
-                            .map(|alias| text(alias, source))
-                            .unwrap_or(imported);
-                        (imported, local)
-                    }
-                    _ => continue,
-                };
-                if imported.is_empty() {
-                    continue;
-                }
-                if let Some(id) = by_stem.get(&stem).and_then(|names| names.get(imported)) {
-                    targets.insert(local.to_owned(), id.clone());
-                }
-            }
+    for import in &facts.imports {
+        let Some(stem) = resolve_stem(
+            &import.module,
+            path,
+            &index.by_stem,
+            &index.bare,
+            &index.suffix,
+        ) else {
+            continue;
+        };
+        if let Some(id) = index
+            .by_stem
+            .get(&stem)
+            .and_then(|names| names.get(&import.imported))
+        {
+            targets.insert(import.local.clone(), id.clone());
         }
     }
-    for child in children(node) {
-        collect_imports(child, source, path, by_stem, bare, suffix, targets);
-    }
+    targets
 }
 
 fn resolve_stem(
@@ -278,62 +195,22 @@ fn resolve_stem(
 }
 
 fn mapped_owners(
-    root: Node,
-    source: &str,
     path: &str,
+    facts: &PythonUseFacts,
     owners: &HashMap<String, HashMap<(String, String), String>>,
 ) -> Vec<(usize, usize, String)> {
-    let mut mapped = Vec::new();
     let empty = HashMap::new();
     let ids = owners.get(path).unwrap_or(&empty);
-    walk_defs(root, source, ids, &mut mapped);
+    let mut mapped: Vec<(usize, usize, String)> = facts
+        .defs
+        .iter()
+        .filter_map(|def| {
+            ids.get(&(def.name.clone(), def.line.clone()))
+                .map(|id| (def.start, def.end, id.clone()))
+        })
+        .collect();
     mapped.sort_by_key(|item| item.0);
     mapped
-}
-
-fn walk_defs(
-    node: Node,
-    source: &str,
-    ids: &HashMap<(String, String), String>,
-    mapped: &mut Vec<(usize, usize, String)>,
-) {
-    if matches!(node.kind(), "function_definition" | "class_definition")
-        && let Some(name) = node.child_by_field_name("name")
-    {
-        let line = format!("L{}", name.start_position().row + 1);
-        if let Some(id) = ids.get(&(text(name, source).to_owned(), line)) {
-            mapped.push((node.start_byte(), node.end_byte(), id.clone()));
-        }
-    }
-    for child in children(node) {
-        walk_defs(child, source, ids, mapped);
-    }
-}
-
-fn collect(
-    node: Node,
-    source: &str,
-    targets: &HashMap<String, String>,
-    owners: &[(usize, usize, String)],
-    first: &mut HashMap<(String, String), usize>,
-    in_import: bool,
-) {
-    let in_import =
-        in_import || matches!(node.kind(), "import_statement" | "import_from_statement");
-    if node.kind() == "identifier" && !in_import {
-        let name = text(node, source);
-        if let Some(target) = targets.get(name)
-            && let Some(owner) = owner_of(node.start_byte(), owners)
-            && owner != *target
-        {
-            first
-                .entry((owner, target.clone()))
-                .or_insert(node.start_position().row + 1);
-        }
-    }
-    for child in children(node) {
-        collect(child, source, targets, owners, first, in_import);
-    }
 }
 
 fn owner_of(start: usize, owners: &[(usize, usize, String)]) -> Option<String> {
@@ -354,8 +231,4 @@ fn outermost(start: usize, owners: &[(usize, usize, String)], inner: &str) -> Op
         }
     }
     Some(chosen)
-}
-
-fn is_python(path: &str) -> bool {
-    path.ends_with(".py") || path.ends_with(".pyi")
 }

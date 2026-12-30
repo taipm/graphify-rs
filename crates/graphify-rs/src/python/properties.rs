@@ -14,6 +14,10 @@ pub fn extract(file: &Extractor) -> Vec<RawCall> {
     let mut types: HashMap<String, HashMap<&str, crate::python::typing::LocalType>> =
         HashMap::new();
     for (caller, body) in &file.bodies {
+        let method = file.method_owner(caller).is_some();
+        if !method && !reads_attribute(*body) {
+            continue;
+        }
         let function = file.function_node(caller).unwrap_or(*body);
         let locals = local_types(function, file.source);
         if let Some(owner) = file.method_owner(caller) {
@@ -52,8 +56,22 @@ fn walk<'t>(
     if node.kind() == "attribute" && !is_call(node) && !is_store(node) {
         record(node, caller, owner, assigned, locals, file, raw_calls);
     }
-    for child in children(node) {
-        walk(child, caller, owner, assigned, locals, file, raw_calls);
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        loop {
+            walk(
+                cursor.node(),
+                caller,
+                owner,
+                assigned,
+                locals,
+                file,
+                raw_calls,
+            );
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
     }
 }
 
@@ -102,6 +120,22 @@ fn record<'t>(
         source_location: Some(format!("L{}", line(node))),
         ..RawCall::default()
     });
+}
+
+fn reads_attribute(node: Node) -> bool {
+    if matches!(
+        node.kind(),
+        "function_definition" | "class_definition" | "lambda"
+    ) {
+        return false;
+    }
+    if node.kind() == "attribute" && !is_call(node) && !is_store(node) {
+        let object = node.child_by_field_name("object");
+        if object.is_some_and(|object| object.kind() == "identifier") {
+            return true;
+        }
+    }
+    children(node).into_iter().any(reads_attribute)
 }
 
 fn is_call(node: Node) -> bool {

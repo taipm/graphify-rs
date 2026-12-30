@@ -18,31 +18,10 @@ mod shadow;
 mod types;
 mod typing;
 mod unresolved;
+pub(crate) mod use_facts;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-
-use tree_sitter::Tree;
-
-fn parsed_trees() -> &'static Mutex<HashMap<String, (String, Tree)>> {
-    static TREES: OnceLock<Mutex<HashMap<String, (String, Tree)>>> = OnceLock::new();
-    TREES.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub fn take_parsed(path: &str) -> Option<(String, Tree)> {
-    parsed_trees()
-        .lock()
-        .ok()
-        .and_then(|mut trees| trees.remove(path))
-}
-
-pub fn clear_parsed() {
-    if let Ok(mut trees) = parsed_trees().lock() {
-        trees.clear();
-    }
-}
-
 use tree_sitter::{Node, Parser};
 
 use crate::grammars::Grammar;
@@ -61,11 +40,15 @@ fn sha1_hex(text: &str) -> String {
         .collect()
 }
 
+thread_local! {
+    static PYTHON_PARSER: std::cell::RefCell<Parser> = std::cell::RefCell::new({
+        let mut parser = Parser::new();
+        let _ = parser.set_language(&Grammar::Python.into());
+        parser
+    });
+}
+
 pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, String> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&Grammar::Python.into())
-        .map_err(|error| error.to_string())?;
     let padded;
     let source = if source.is_empty() || source.ends_with('\n') {
         source
@@ -73,13 +56,11 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
         padded = format!("{source}\n");
         padded.as_str()
     };
-    let tree = parser
-        .parse(source, None)
+    let tree = PYTHON_PARSER
+        .with(|parser| parser.borrow_mut().parse(source, None))
         .ok_or_else(|| "the parser returned no syntax tree".to_owned())?;
-    if let Ok(mut trees) = parsed_trees().lock() {
-        trees.insert(path.to_owned(), (source.to_owned(), tree.clone()));
-    }
     let tree_root = tree.root_node();
+    let uses = use_facts::collect(path, tree_root, source);
     let mut extractor = Extractor::new(root, path, source, tree_root);
     extractor.walk(tree_root, None);
     extractor.record_aliases();
@@ -103,6 +84,7 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     if !unresolved.is_empty() {
         python_unresolved.insert(path.to_owned(), unresolved);
     }
+    use_facts::remember(path, uses);
     Ok(FileExtraction {
         nodes,
         edges,
@@ -139,6 +121,8 @@ pub(super) struct Extractor<'t> {
     method_owners: HashMap<String, String>,
     import_bindings: HashMap<String, (String, String, bool)>,
     pub(super) aliases: HashMap<String, String>,
+    local_cache: std::cell::RefCell<HashMap<String, HashSet<String>>>,
+    scope_cache: std::cell::RefCell<crate::python::scope::ScopeCache>,
 }
 
 impl<'t> Extractor<'t> {
@@ -172,6 +156,8 @@ impl<'t> Extractor<'t> {
             method_owners: HashMap::new(),
             import_bindings: HashMap::new(),
             aliases: HashMap::new(),
+            local_cache: std::cell::RefCell::new(HashMap::new()),
+            scope_cache: std::cell::RefCell::new(crate::python::scope::ScopeCache::default()),
         };
         let name = path.rsplit('/').next().unwrap_or(path);
         extractor.add_node(&file_id, name, 1);
@@ -379,6 +365,39 @@ impl<'t> Extractor<'t> {
 
     pub(super) fn method_owner(&self, method: &str) -> Option<&str> {
         self.method_owners.get(method).map(String::as_str)
+    }
+
+    pub(super) fn is_local(&self, caller: &str, name: &str) -> bool {
+        if !self.local_cache.borrow().contains_key(caller) {
+            let mut locals: HashSet<String> = self
+                .function_node(caller)
+                .map(|node| {
+                    crate::python::scope::local_names(
+                        node,
+                        self.source,
+                        crate::python::scope::ComprehensionTargets::Exclude,
+                    )
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            locals.extend(crate::python::scope::enclosing_locals(
+                caller,
+                self.source,
+                |id| self.function_node(id),
+                &self.scope_parents,
+                &self.lexical,
+                &mut self.scope_cache.borrow_mut(),
+            ));
+            self.local_cache
+                .borrow_mut()
+                .insert(caller.to_owned(), locals);
+        }
+        self.local_cache
+            .borrow()
+            .get(caller)
+            .is_some_and(|locals| locals.contains(name))
     }
 
     pub(super) fn function_node(&self, id: &str) -> Option<Node<'t>> {

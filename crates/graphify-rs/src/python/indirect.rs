@@ -6,9 +6,7 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use crate::python::Extractor;
-use crate::python::scope::{
-    ComprehensionTargets, ScopeCache, enclosing_locals, local_names, module_bound_names,
-};
+use crate::python::scope::module_bound_names;
 use crate::schema::{Confidence, Edge, RawCall};
 use crate::syntax::{children, field_text, line, named_children, text};
 
@@ -30,7 +28,6 @@ struct IndirectWalker<'e, 't> {
     called: HashMap<(&'e str, &'e str), usize>,
     raw_called: HashMap<(&'e str, &'e str), usize>,
     callable: HashMap<&'e str, bool>,
-    scope_cache: ScopeCache,
 }
 
 impl<'e, 't> IndirectWalker<'e, 't> {
@@ -68,7 +65,6 @@ impl<'e, 't> IndirectWalker<'e, 't> {
             called,
             raw_called,
             callable,
-            scope_cache: ScopeCache::default(),
         }
     }
 
@@ -318,36 +314,13 @@ impl<'e, 't> IndirectWalker<'e, 't> {
     }
 
     fn is_local(&mut self, caller: &str, name: &str) -> bool {
-        if !self.locals.contains_key(caller) {
-            let _ = self.locals(caller);
+        if caller == self.file.file_id {
+            return self
+                .locals
+                .get(caller)
+                .is_some_and(|locals| locals.contains(name));
         }
-        self.locals
-            .get(caller)
-            .is_some_and(|locals| locals.contains(name))
-    }
-
-    fn locals(&mut self, caller: &str) -> HashSet<String> {
-        if self.locals.contains_key(caller) {
-            return HashSet::new();
-        }
-        let mut locals: HashSet<String> = self
-            .file
-            .function_node(caller)
-            .map(|node| local_names(node, self.file.source, ComprehensionTargets::Exclude))
-            .unwrap_or_default()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        locals.extend(enclosing_locals(
-            caller,
-            self.file.source,
-            |id| self.file.function_node(id),
-            &self.file.scope_parents,
-            &self.file.lexical,
-            &mut self.scope_cache,
-        ));
-        self.locals.insert(caller.to_owned(), locals.clone());
-        locals
+        self.file.is_local(caller, name)
     }
 }
 

@@ -166,10 +166,18 @@ pub fn local_names<'t>(
     let Some(body) = function.child_by_field_name("body") else {
         return names;
     };
-    names.extend(rebound_names(body, source, comprehensions));
     walk_below(body, |node| {
         match node.kind() {
             _ if is_scope(node) => return false,
+            "assignment" | "for_statement" => {
+                assignment_targets(node.child_by_field_name("left"), source, &mut names);
+            }
+            "for_in_clause" if comprehensions == ComprehensionTargets::Include => {
+                assignment_targets(node.child_by_field_name("left"), source, &mut names);
+            }
+            "named_expression" => {
+                assignment_targets(node.child_by_field_name("name"), source, &mut names);
+            }
             "with_item" | "except_clause" => as_targets(node, source, &mut names),
             "case_clause" => {
                 for pattern in children(node) {
