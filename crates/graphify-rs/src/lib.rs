@@ -16,6 +16,17 @@ mod syntax;
 pub mod typescript;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static EXPERIMENTAL_TS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_experimental_ts(enabled: bool) {
+    EXPERIMENTAL_TS.store(enabled, Ordering::Relaxed);
+}
+
+pub fn experimental_ts() -> bool {
+    EXPERIMENTAL_TS.load(Ordering::Relaxed)
+}
 
 use rayon::prelude::*;
 

@@ -51,6 +51,10 @@ pub struct Discovery {
 }
 
 pub fn discover(root: &Path) -> Discovery {
+    discover_with(root, false)
+}
+
+pub fn discover_with(root: &Path, experimental_ts: bool) -> Discovery {
     let mut discovery = Discovery::default();
     let in_repository = is_in_repository(root);
     let walk = WalkBuilder::new(root)
@@ -79,6 +83,9 @@ pub fn discover(root: &Path) -> Discovery {
         let Some(language) = Language::from_path(entry.path()) else {
             continue;
         };
+        if !experimental_ts && matches!(language, Language::TypeScript | Language::Config) {
+            continue;
+        }
         match relative_posix_path(root, entry.path()) {
             Some(path) => discovery.files.push(SourceFile { path, language }),
             None => discovery.warnings.push(format!(

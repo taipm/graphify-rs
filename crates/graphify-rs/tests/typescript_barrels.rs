@@ -1,4 +1,4 @@
-use graphify_rs::discover::discover;
+use graphify_rs::discover::discover_with;
 use graphify_rs::extract_graph;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,8 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn graph(root: &Path) -> Value {
-    let extracted = extract_graph(root, &discover(root).files);
+    graphify_rs::set_experimental_ts(true);
+    let extracted = extract_graph(root, &discover_with(root, true).files);
     serde_json::to_value(extracted.graph).unwrap()
 }
 

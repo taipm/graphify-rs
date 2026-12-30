@@ -22,6 +22,7 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
     let mut extra = Vec::new();
     let mut sites = CallSites::new(&corpus.edges);
     for call in pending {
+        crate::resolve::ts_ops::bump(1);
         if call.is_member_call {
             corpus.raw_calls.push(call);
             continue;

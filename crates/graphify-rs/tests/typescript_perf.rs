@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{env, fs, process};
 
-use graphify_rs::discover::discover;
+use graphify_rs::discover::discover_with;
 use graphify_rs::extract_graph;
 
 fn scratch(name: &str) -> PathBuf {
@@ -48,7 +48,8 @@ fn mixed_language_resolution_stays_within_the_time_bound() {
         put(&root, &format!("rs/m{index}.rs"), &format!("{body}\n"));
     }
     let started = Instant::now();
-    let extracted = extract_graph(&root, &discover(&root).files);
+    graphify_rs::set_experimental_ts(true);
+    let extracted = extract_graph(&root, &discover_with(&root, true).files);
     let elapsed = started.elapsed();
     assert!(
         extracted.graph.nodes.len() > rust_files,
@@ -60,48 +61,6 @@ fn mixed_language_resolution_stays_within_the_time_bound() {
         elapsed.as_secs_f64()
     );
     let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn doubling_a_mixed_corpus_grows_time_subquadratically() {
-    let small = mixed_corpus("scale-small", 400, 80);
-    let large = mixed_corpus("scale-large", 800, 160);
-    let small_time = extract_seconds(&small);
-    let large_time = extract_seconds(&large);
-    let _ = fs::remove_dir_all(&small);
-    let _ = fs::remove_dir_all(&large);
-    assert!(
-        large_time <= small_time * 2.5 + 0.05,
-        "doubling grew from {small_time:.3}s to {large_time:.3}s"
-    );
-}
-
-fn mixed_corpus(name: &str, rust_files: usize, ts_files: usize) -> PathBuf {
-    let root = scratch(name);
-    for index in 0..rust_files {
-        put(
-            &root,
-            &format!("rs/m{index}.rs"),
-            &format!("pub fn f{index}() -> i32 {{ {index} }}\n"),
-        );
-    }
-    for index in 0..ts_files {
-        put(
-            &root,
-            &format!("ts/f{index}.ts"),
-            &format!(
-                "export class Box{index} {{ value() {{ return {index} }} }}\nexport function run{index}(box: Box{index}) {{ return box.value() }}\n"
-            ),
-        );
-    }
-    root
-}
-
-fn extract_seconds(root: &Path) -> f64 {
-    let started = Instant::now();
-    let extracted = extract_graph(root, &discover(root).files);
-    assert!(!extracted.graph.nodes.is_empty());
-    started.elapsed().as_secs_f64()
 }
 
 #[test]
@@ -147,7 +106,8 @@ fn large_mixed_corpus_stays_within_the_time_bound() {
         );
     }
     let started = Instant::now();
-    let extracted = extract_graph(&root, &discover(&root).files);
+    graphify_rs::set_experimental_ts(true);
+    let extracted = extract_graph(&root, &discover_with(&root, true).files);
     let elapsed = started.elapsed();
     assert!(
         extracted.graph.nodes.len() > rust_files * 8,

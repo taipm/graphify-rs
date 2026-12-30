@@ -18,6 +18,7 @@ pub fn bind(root: &Path, corpus: &mut FileExtraction) {
     let symbols = symbol_index(corpus);
     let exports = crate::resolve::ts_exports::export_index(root, corpus, &symbols);
     let defaults = default_exports(root, &files);
+    crate::resolve::ts_ops::bump(files.len() as u64);
     for path in &files {
         bind_file(root, path, corpus, &exports, &defaults);
     }

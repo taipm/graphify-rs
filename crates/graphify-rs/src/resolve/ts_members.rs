@@ -19,6 +19,7 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
     let index = MemberIndex::new(corpus);
     let mut extra = Vec::new();
     for call in pending {
+        crate::resolve::ts_ops::bump(1);
         if call.receiver.as_deref() == Some("this")
             && let Some(owner) = index.method_owner.get(call.caller_nid.as_ref())
             && let Some(target) = index.inherited_method(owner, &call.callee)
@@ -100,6 +101,7 @@ impl MemberIndex {
         let mut imported_symbols = HashSet::new();
         let mut imported_files: HashMap<String, HashSet<String>> = HashMap::new();
         let mut file_imports: HashMap<String, Vec<String>> = HashMap::new();
+        crate::resolve::ts_ops::bump(corpus.edges.len() as u64);
         for edge in &corpus.edges {
             match edge.relation.as_ref() {
                 "method" => {

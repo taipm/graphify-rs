@@ -20,6 +20,7 @@ impl CallIndex {
             .collect();
         let mut constructors = HashMap::new();
         let mut imports_from = HashSet::new();
+        crate::resolve::ts_ops::bump(corpus.edges.len() as u64);
         for edge in &corpus.edges {
             if edge.relation == "method".into()
                 && labels.get(edge.target.as_ref()) == Some(&".constructor()")

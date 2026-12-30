@@ -101,8 +101,13 @@ pub fn cache_dir(out_dir: &Path) -> PathBuf {
 static TEMP_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn namespace() -> String {
+    let mode = if crate::experimental_ts() {
+        "ts"
+    } else {
+        "nots"
+    };
     format!(
-        "{CACHE_SCHEMA}-{GRAPHIFY_VERSION}-{EXTRACTOR_REVISION}-f{CACHE_FACTS_VERSION}-{GRAMMAR_VERSIONS}"
+        "{CACHE_SCHEMA}-{GRAPHIFY_VERSION}-{EXTRACTOR_REVISION}-f{CACHE_FACTS_VERSION}-{GRAMMAR_VERSIONS}-{mode}"
     )
 }
 

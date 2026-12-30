@@ -76,6 +76,7 @@ pub(super) fn lookup_export_seen(
     if seen.iter().any(|item| item == target) || seen.len() > 12 {
         return None;
     }
+    crate::resolve::ts_ops::bump(1);
     seen.push(target.to_owned());
     if let Some(id) = symbols.get(&(target.to_owned(), name.to_owned())) {
         return Some(id.clone());

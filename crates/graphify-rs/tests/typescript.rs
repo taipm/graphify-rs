@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};
 
-use graphify_rs::discover::discover;
+use graphify_rs::discover::discover_with;
 use graphify_rs::{Extracted, extract_graph};
 use serde_json::Value;
 
@@ -27,7 +27,8 @@ impl Corpus {
     }
 
     fn extract(&self) -> Extracted {
-        extract_graph(&self.0, &discover(&self.0).files)
+        graphify_rs::set_experimental_ts(true);
+        extract_graph(&self.0, &discover_with(&self.0, true).files)
     }
 }
 
