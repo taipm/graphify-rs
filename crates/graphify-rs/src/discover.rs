@@ -12,16 +12,27 @@ pub enum Language {
     Python,
     Blood,
     Swift,
+    TypeScript,
+    Config,
 }
 
 impl Language {
     pub fn from_path(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.to_str()?;
+        if name == "package.json"
+            || name == "jsconfig.json"
+            || name == "tsconfig.json"
+            || (name.starts_with("tsconfig.") && name.ends_with(".json"))
+        {
+            return Some(Self::Config);
+        }
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         match extension.as_str() {
             "rs" => Some(Self::Rust),
             "py" | "pyi" => Some(Self::Python),
             "blood" => Some(Self::Blood),
             "swift" => Some(Self::Swift),
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Self::TypeScript),
             _ => None,
         }
     }
@@ -40,6 +51,10 @@ pub struct Discovery {
 }
 
 pub fn discover(root: &Path) -> Discovery {
+    discover_with(root, false)
+}
+
+pub fn discover_with(root: &Path, experimental_ts: bool) -> Discovery {
     let mut discovery = Discovery::default();
     let in_repository = is_in_repository(root);
     let walk = WalkBuilder::new(root)
@@ -68,6 +83,9 @@ pub fn discover(root: &Path) -> Discovery {
         let Some(language) = Language::from_path(entry.path()) else {
             continue;
         };
+        if !experimental_ts && matches!(language, Language::TypeScript | Language::Config) {
+            continue;
+        }
         match relative_posix_path(root, entry.path()) {
             Some(path) => discovery.files.push(SourceFile { path, language }),
             None => discovery.warnings.push(format!(

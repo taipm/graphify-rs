@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 pub const SCHEMA_VERSION: u32 = 1;
 pub const GRAPHIFY_VERSION: &str = "0.9.137";
 /// Increment when the facts stored in an extraction cache record change.
-pub const CACHE_FACTS_VERSION: u32 = 3;
+pub const CACHE_FACTS_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -57,6 +57,12 @@ pub struct Node {
     pub callable: bool,
     #[serde(rename = "_callable_class", default, skip_serializing_if = "Not::not")]
     pub callable_class: bool,
+    #[serde(
+        rename = "_ts_required_direct_methods",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    pub ts_required_direct_methods: Vec<String>,
     #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
     #[serde(

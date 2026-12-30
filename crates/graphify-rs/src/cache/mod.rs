@@ -14,7 +14,7 @@ use crate::discover::Language;
 use crate::schema::{CACHE_FACTS_VERSION, FileExtraction, GRAPHIFY_VERSION};
 
 const CACHE_SCHEMA: &str = "v1";
-const GRAMMAR_VERSIONS: &str = "rust-0.24.2-python-0.25.0-swift-0.7.6";
+const GRAMMAR_VERSIONS: &str = "rust-0.24.2-python-0.25.0-swift-0.7.6-typescript-0.23.2";
 const EXTRACTOR_REVISION: &str = "r2";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -101,8 +101,13 @@ pub fn cache_dir(out_dir: &Path) -> PathBuf {
 static TEMP_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn namespace() -> String {
+    let mode = if crate::experimental_ts() {
+        "ts"
+    } else {
+        "nots"
+    };
     format!(
-        "{CACHE_SCHEMA}-{GRAPHIFY_VERSION}-{EXTRACTOR_REVISION}-f{CACHE_FACTS_VERSION}-{GRAMMAR_VERSIONS}"
+        "{CACHE_SCHEMA}-{GRAPHIFY_VERSION}-{EXTRACTOR_REVISION}-f{CACHE_FACTS_VERSION}-{GRAMMAR_VERSIONS}-{mode}"
     )
 }
 
@@ -116,6 +121,8 @@ fn language_name(language: Language) -> &'static str {
         Language::Python => "python",
         Language::Blood => "blood",
         Language::Swift => "swift",
+        Language::TypeScript => "typescript",
+        Language::Config => "config",
     }
 }
 

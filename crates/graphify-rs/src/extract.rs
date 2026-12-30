@@ -7,6 +7,7 @@ use crate::python;
 use crate::rust;
 use crate::schema::FileExtraction;
 use crate::swift;
+use crate::typescript;
 
 fn normalize_newlines(source: &str) -> String {
     if source.contains('\r') {
@@ -36,6 +37,8 @@ pub fn extract_bytes(
                 blood::extract(&file.path, &normalized)
             }
             Language::Swift => swift::extract(&file.path, source),
+            Language::TypeScript => typescript::extract(root, &file.path, source),
+            Language::Config => typescript::extract_config(root, &file.path, source),
         })
         .map(|mut extraction| {
             extraction.intern_strings();

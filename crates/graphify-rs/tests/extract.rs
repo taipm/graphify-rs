@@ -45,6 +45,7 @@ fn discovery_honors_ignore_files_and_skips_symlinks() {
         "nested/dropped.rs",
         "notes.md",
         "target/debug/build.rs",
+        "build/generated.rs",
         "node_modules/pkg/setup.py",
         "graphify-out/memo.py",
         ".git/hook.py",

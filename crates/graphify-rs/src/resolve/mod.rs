@@ -23,6 +23,19 @@ mod swift_dispatch;
 mod swift_members;
 mod swift_merge;
 mod swift_scope;
+mod ts_bind;
+mod ts_call_index;
+mod ts_calls;
+mod ts_collapse;
+mod ts_exports;
+mod ts_imports;
+mod ts_index;
+mod ts_lookup;
+mod ts_members;
+pub(crate) mod ts_ops;
+pub(crate) mod ts_parse;
+mod ts_reexport;
+mod typescript;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -80,6 +93,8 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     modules::bind_imports(&mut corpus, &crates);
     stubs::rewire(&mut corpus, &stubs, &crates, root);
     py_imports::bind(root, &mut corpus);
+    ts_imports::bind(root, &mut corpus);
+    ts_calls::resolve(root, &mut corpus);
     calls::resolve(&mut corpus, &crates);
     py_uses::resolve(root, &mut corpus);
     let resolved = members::resolve(&corpus);
@@ -87,6 +102,7 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     let resolved = associated::resolve(&corpus, &crates);
     corpus.edges.extend(resolved);
     python::resolve(root, &mut corpus);
+    typescript::resolve(root, &mut corpus);
     blood_dispatch::resolve(&mut corpus);
     blood_collapse::collapse(&mut corpus);
     swift_merge::merge(&mut corpus);

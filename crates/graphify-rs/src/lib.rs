@@ -13,8 +13,20 @@ pub mod rust;
 pub mod schema;
 pub mod swift;
 mod syntax;
+pub mod typescript;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static EXPERIMENTAL_TS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_experimental_ts(enabled: bool) {
+    EXPERIMENTAL_TS.store(enabled, Ordering::Relaxed);
+}
+
+pub fn experimental_ts() -> bool {
+    EXPERIMENTAL_TS.load(Ordering::Relaxed)
+}
 
 use rayon::prelude::*;
 
@@ -34,6 +46,7 @@ pub fn extract_graph(root: &Path, files: &[SourceFile]) -> Extracted {
 }
 
 pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Extracted {
+    crate::resolve::ts_parse::clear_parse_cache();
     let python_scope = python_scope(files);
     let outcomes: Vec<(bool, Result<FileExtraction, String>)> = files
         .par_iter()
