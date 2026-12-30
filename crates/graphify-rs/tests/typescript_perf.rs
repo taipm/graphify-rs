@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 use std::{env, fs, process};
 
 use graphify_rs::discover::discover_with;
@@ -26,7 +25,7 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 #[test]
-fn mixed_language_resolution_stays_within_the_time_bound() {
+fn mixed_language_resolution_stays_within_the_ops_bound() {
     let root = scratch("perf");
     let ts_files = 350;
     let rust_files = 700;
@@ -47,24 +46,25 @@ fn mixed_language_resolution_stays_within_the_time_bound() {
             .join("\n");
         put(&root, &format!("rs/m{index}.rs"), &format!("{body}\n"));
     }
-    let started = Instant::now();
     graphify_rs::set_experimental_ts(true);
     let extracted = extract_graph(&root, &discover_with(&root, true).files);
-    let elapsed = started.elapsed();
+    let ops = graphify_rs::resolution_ops();
+    let rebuilds = graphify_rs::resolution_rebuilds();
     assert!(
         extracted.graph.nodes.len() > rust_files,
         "mixed fixture produced too few nodes"
     );
+    assert!(ops > 0, "resolution counter stayed at zero");
+    assert!(ops <= 200_000, "mixed extraction used {ops} resolution ops");
     assert!(
-        elapsed.as_secs_f64() < 5.0,
-        "mixed extraction took {:.3}s",
-        elapsed.as_secs_f64()
+        rebuilds <= 12,
+        "mixed extraction rebuilt indexes {rebuilds} times"
     );
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
-fn large_mixed_corpus_stays_within_the_time_bound() {
+fn large_mixed_corpus_stays_within_the_ops_bound() {
     let root = scratch("perf-large");
     let rust_files = 2500;
     let ts_files = 650;
@@ -105,19 +105,22 @@ fn large_mixed_corpus_stays_within_the_time_bound() {
             ),
         );
     }
-    let started = Instant::now();
     graphify_rs::set_experimental_ts(true);
     let extracted = extract_graph(&root, &discover_with(&root, true).files);
-    let elapsed = started.elapsed();
+    let ops = graphify_rs::resolution_ops();
+    let rebuilds = graphify_rs::resolution_rebuilds();
     assert!(
         extracted.graph.nodes.len() > rust_files * 8,
         "large mixed fixture produced too few nodes"
     );
-    let bound = if cfg!(debug_assertions) { 20.0 } else { 5.0 };
+    assert!(ops > 0, "resolution counter stayed at zero");
     assert!(
-        elapsed.as_secs_f64() < bound,
-        "large mixed extraction took {:.3}s",
-        elapsed.as_secs_f64()
+        ops <= 1_150_000,
+        "large mixed extraction used {ops} resolution ops"
+    );
+    assert!(
+        rebuilds <= 12,
+        "large mixed extraction rebuilt indexes {rebuilds} times"
     );
     let _ = fs::remove_dir_all(root);
 }

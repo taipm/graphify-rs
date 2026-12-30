@@ -46,8 +46,21 @@ pub fn extract_graph(root: &Path, files: &[SourceFile]) -> Extracted {
     extract_graph_in(root, files, &root.join("graphify-out"))
 }
 
+pub fn reset_resolution_counters() {
+    resolve::ts_ops::reset_counters();
+}
+
+pub fn resolution_ops() -> u64 {
+    resolve::ts_ops::ops()
+}
+
+pub fn resolution_rebuilds() -> u64 {
+    resolve::ts_ops::rebuilds()
+}
+
 pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Extracted {
     crate::resolve::ts_parse::clear_parse_cache();
+    reset_resolution_counters();
     let generation = crate::resolve::ts_parse::generation();
     let python_scope = python_scope(files);
     let extract_started = std::time::Instant::now();

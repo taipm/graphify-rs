@@ -96,6 +96,12 @@ pub struct Node {
     pub rust_use_roots: BTreeSet<String>,
 }
 
+impl Node {
+    pub fn is_package(&self) -> bool {
+        self.node_type.as_deref() == Some("package")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
     pub confidence: Confidence,

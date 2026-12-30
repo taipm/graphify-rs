@@ -70,7 +70,7 @@ Each Rust module or file maps to the upstream Python source it ports.
 | `crates/graphify-rs/src/cache/mod.rs` | `graphify/cache.py:609-731 and graphify/cache.py:1494-1608` |
 | `crates/graphify-rs/src/cache/record.rs` | `graphify/cache.py:609-731 (cache record encoding)` |
 | `crates/graphify-rs/src/cargo.rs` | `graphify/manifest_ingest.py:73-141 and graphify/manifest_ingest.py:230-260` |
-| `crates/graphify-rs/src/discover.rs` | `graphify/detect.py:2224-2644` |
+| `crates/graphify-rs/src/discover.rs` | `graphify/detect.py:2224-2644 and graphify/detect.py:553-560` |
 | `crates/graphify-rs/src/extract.rs` | `graphify/extract.py:13866-13936` |
 | `crates/graphify-rs/src/grammars.rs` | `tree-sitter language bindings used by graphify extractors` |
 | `crates/graphify-rs/src/graph.rs` | `graphify/export.py:658-710 and graphify/paths.py:195-250` |

@@ -335,7 +335,11 @@ impl<'c> Definitions<'c> {
         let mut functions: HashMap<String, Vec<&Node>> = HashMap::new();
         for node in &corpus.nodes {
             let qualified = node.label.contains('.');
-            if node.source_file.is_empty() || node.file_type != FileType::Code || qualified {
+            if node.source_file.is_empty()
+                || node.file_type != FileType::Code
+                || qualified
+                || node.is_package()
+            {
                 continue;
             }
             let index = if node.label.ends_with(')') {

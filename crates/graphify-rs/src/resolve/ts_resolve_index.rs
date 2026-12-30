@@ -81,6 +81,18 @@ impl TsResolveIndex {
         for (slot, node) in corpus.nodes.iter().enumerate() {
             let label = node.label.trim_end_matches("()").to_owned();
             node_slot.insert(node.id.clone(), slot);
+            if node.is_package() {
+                nodes.insert(
+                    node.id.clone(),
+                    NodeInfo {
+                        label: node.label.clone(),
+                        file: node.source_file.clone(),
+                        callable: node.callable,
+                        callable_class: node.callable_class,
+                    },
+                );
+                continue;
+            }
             by_file_name
                 .entry(node.source_file.clone())
                 .or_default()

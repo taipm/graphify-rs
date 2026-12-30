@@ -60,6 +60,7 @@ impl Index {
                 || node.label.ends_with(".py")
                 || node.label.starts_with('_')
                 || node.file_type == crate::schema::FileType::Rationale
+                || node.is_package()
             {
                 continue;
             }

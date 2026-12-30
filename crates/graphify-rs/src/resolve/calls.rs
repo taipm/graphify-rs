@@ -75,7 +75,7 @@ impl<'c> CallResolver<'c> {
         let mut file_ids = HashMap::new();
         for node in &corpus.nodes {
             let name = node.label.trim_matches(['(', ')']).trim_start_matches('.');
-            if !name.is_empty() && node.file_type != FileType::Rationale {
+            if !name.is_empty() && node.file_type != FileType::Rationale && !node.is_package() {
                 by_name.entry(name).or_default().push(node);
             }
             if !node.source_file.is_empty() && node.label.as_ref() == file_name(&node.source_file) {

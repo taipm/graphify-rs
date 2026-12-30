@@ -1,16 +1,12 @@
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
-
-#[cfg(test)]
-use std::collections::HashMap;
-#[cfg(test)]
 use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
 
 static OPS: AtomicU64 = AtomicU64::new(0);
 static REBUILDS: AtomicU64 = AtomicU64::new(0);
-
-#[cfg(test)]
+static OPS_GENS: Mutex<Option<HashMap<u64, u64>>> = Mutex::new(None);
 static REBUILD_GENS: Mutex<Option<HashMap<u64, u64>>> = Mutex::new(None);
 
 pub(crate) fn timing_enabled() -> bool {
@@ -19,22 +15,13 @@ pub(crate) fn timing_enabled() -> bool {
 }
 
 pub(crate) fn bump(count: u64) {
-    if cfg!(test) || timing_enabled() {
-        OPS.fetch_add(count, Ordering::Relaxed);
-    }
+    OPS.fetch_add(count, Ordering::Relaxed);
+    add_gen(&OPS_GENS, count);
 }
 
 pub(crate) fn note_index_rebuild() {
-    if cfg!(test) || timing_enabled() {
-        REBUILDS.fetch_add(1, Ordering::Relaxed);
-    }
-    #[cfg(test)]
-    {
-        let generation = crate::resolve::ts_parse::generation();
-        let mut rebuilds = rebuild_gens();
-        let counts = rebuilds.get_or_insert_with(HashMap::new);
-        *counts.entry(generation).or_insert(0) += 1;
-    }
+    REBUILDS.fetch_add(1, Ordering::Relaxed);
+    add_gen(&REBUILD_GENS, 1);
 }
 
 pub(crate) fn phase(name: &str, started: Instant) {
@@ -55,9 +42,44 @@ pub(crate) fn totals(extract_secs: f64, resolve_secs: f64) {
     }
 }
 
-#[cfg(test)]
-fn rebuild_gens() -> MutexGuard<'static, Option<HashMap<u64, u64>>> {
-    match REBUILD_GENS.lock() {
+pub fn reset_counters() {
+    OPS.store(0, Ordering::Relaxed);
+    REBUILDS.store(0, Ordering::Relaxed);
+    let generation = crate::resolve::ts_parse::generation();
+    gens(&OPS_GENS)
+        .get_or_insert_with(HashMap::new)
+        .insert(generation, 0);
+    gens(&REBUILD_GENS)
+        .get_or_insert_with(HashMap::new)
+        .insert(generation, 0);
+}
+
+pub fn ops() -> u64 {
+    gen_count(&OPS_GENS)
+}
+
+pub fn rebuilds() -> u64 {
+    gen_count(&REBUILD_GENS)
+}
+
+fn add_gen(store: &Mutex<Option<HashMap<u64, u64>>>, count: u64) {
+    let generation = crate::resolve::ts_parse::generation();
+    *gens(store)
+        .get_or_insert_with(HashMap::new)
+        .entry(generation)
+        .or_insert(0) += count;
+}
+
+fn gen_count(store: &Mutex<Option<HashMap<u64, u64>>>) -> u64 {
+    let generation = crate::resolve::ts_parse::generation();
+    gens(store)
+        .as_ref()
+        .and_then(|counts| counts.get(&generation).copied())
+        .unwrap_or(0)
+}
+
+fn gens(store: &Mutex<Option<HashMap<u64, u64>>>) -> MutexGuard<'_, Option<HashMap<u64, u64>>> {
+    match store.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     }
@@ -65,21 +87,17 @@ fn rebuild_gens() -> MutexGuard<'static, Option<HashMap<u64, u64>>> {
 
 #[cfg(test)]
 fn reset() {
-    OPS.store(0, Ordering::Relaxed);
+    reset_counters();
 }
 
 #[cfg(test)]
 fn count() -> u64 {
-    OPS.load(Ordering::Relaxed)
+    ops()
 }
 
 #[cfg(test)]
 fn rebuild_count() -> u64 {
-    let generation = crate::resolve::ts_parse::generation();
-    rebuild_gens()
-        .as_ref()
-        .and_then(|counts| counts.get(&generation).copied())
-        .unwrap_or(0)
+    rebuilds()
 }
 
 #[cfg(test)]
