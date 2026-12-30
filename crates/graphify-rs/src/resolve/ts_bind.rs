@@ -1,7 +1,6 @@
 // Ported from graphify/extractors/resolution.py:2896-2940 and graphify/extractors/resolution.py:3380-3463
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use crate::resolve::ts_imports::{js_files, lookup_export_ci};
@@ -19,7 +18,7 @@ pub(super) fn retarget_named_imports(
     let mut stale = Vec::new();
     for relation_pass in ["re_exports", "imports"] {
         for path in &files {
-            let Ok(source) = fs::read_to_string(root.join(path)) else {
+            let Some(source) = crate::resolve::ts_parse::read_source(root, path) else {
                 continue;
             };
             let Some(tree) = parse(path, &source) else {

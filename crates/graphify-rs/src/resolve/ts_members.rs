@@ -1,6 +1,6 @@
 // Ported from graphify/extract.py:7501-7600 and graphify/extract.py:7660-7750
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::schema::{Confidence, Edge, FileExtraction};
@@ -16,45 +16,44 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
     corpus
         .raw_calls
         .retain(|call| !(is_js_ts(&call.source_file) && call.is_member_call));
-    let methods = method_index(corpus);
-    let heritage = heritage_index(corpus);
+    let index = MemberIndex::new(corpus);
     let mut extra = Vec::new();
     for call in pending {
         if call.receiver.as_deref() == Some("this")
-            && let Some(owner) = owner_of(corpus, &call.caller_nid)
-            && let Some(target) = inherited_method(&methods, &heritage, &owner, &call.callee)
+            && let Some(owner) = index.method_owner.get(&call.caller_nid)
+            && let Some(target) = index.inherited_method(owner, &call.callee)
         {
             extra.push(member_edge(&call, &target, Confidence::Extracted));
             continue;
         }
         if call.receiver.as_deref() == Some("super")
             && let Some(owner) = call.receiver_type.as_deref()
-            && let Some(base) = heritage.get(owner)
-            && let Some(target) = methods.get(&(base.clone(), call.callee.clone()))
+            && let Some(base) = index.heritage.get(owner)
+            && let Some(target) = index.methods.get(&(base.clone(), call.callee.clone()))
         {
             extra.push(member_edge(&call, target, Confidence::Extracted));
             continue;
         }
         if let Some(receiver) = call.receiver.as_deref()
             && receiver.chars().next().is_some_and(char::is_uppercase)
-            && let Some(class_id) = class_id(corpus, &call.source_file, receiver)
-                .or_else(|| unique_class(corpus, receiver))
-            && let Some(target) = methods.get(&(class_id, call.callee.clone()))
+            && let Some(class_id) = index
+                .class_in_file(&call.source_file, receiver)
+                .or_else(|| index.unique_class(receiver))
+            && let Some(target) = index.methods.get(&(class_id, call.callee.clone()))
         {
             extra.push(member_edge(&call, target, Confidence::Extracted));
             continue;
         }
         if let Some(receiver) = call.receiver.as_deref()
-            && let Some(target) =
-                namespace_member(corpus, &call.source_file, receiver, &call.callee)
+            && let Some(target) = index.namespace_member(&call.source_file, receiver, &call.callee)
         {
             extra.push(member_edge(&call, &target, Confidence::Extracted));
             continue;
         }
-        if typed_scope(corpus, &call)
+        if index.typed_scope(&call)
             && let Some(type_name) = call.receiver_type.as_deref()
-            && let Some(type_id) = visible_type(corpus, &call.source_file, type_name)
-            && let Some(target) = methods.get(&(type_id, call.callee.clone()))
+            && let Some(type_id) = index.visible_type(&call.source_file, type_name)
+            && let Some(target) = index.methods.get(&(type_id, call.callee.clone()))
         {
             extra.push(member_edge(&call, target, Confidence::Inferred));
         }
@@ -62,171 +61,212 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
     corpus.edges.extend(extra);
 }
 
-fn method_index(corpus: &FileExtraction) -> HashMap<(String, String), String> {
-    let labels: HashMap<&str, &str> = corpus
-        .nodes
-        .iter()
-        .map(|node| (node.id.as_str(), node.label.as_str()))
-        .collect();
-    let mut methods = HashMap::new();
-    for edge in &corpus.edges {
-        if edge.relation != "method" {
-            continue;
-        }
-        let Some(label) = labels.get(edge.target.as_str()) else {
-            continue;
-        };
-        let name = label.trim_end_matches("()").trim_start_matches('.');
-        methods.insert((edge.source.clone(), name.to_owned()), edge.target.clone());
-    }
-    methods
+struct MemberIndex {
+    methods: HashMap<(String, String), String>,
+    method_owner: HashMap<String, String>,
+    heritage: HashMap<String, String>,
+    classes_by_file: HashMap<(String, String), String>,
+    class_file: HashMap<String, String>,
+    classes_by_name: HashMap<String, Vec<String>>,
+    contains_parent: HashMap<String, String>,
+    file_nodes: HashMap<String, String>,
+    imported_symbols: HashSet<(String, String)>,
+    imported_files: HashMap<String, HashSet<String>>,
+    nodes_by_file: HashMap<String, Vec<(String, String, bool)>>,
 }
 
-fn owner_of(corpus: &FileExtraction, caller: &str) -> Option<String> {
-    corpus.edges.iter().find_map(|edge| {
-        (edge.relation == "method" && edge.target == caller).then(|| edge.source.clone())
-    })
-}
-
-fn inherited_method(
-    methods: &HashMap<(String, String), String>,
-    heritage: &HashMap<String, String>,
-    owner: &str,
-    callee: &str,
-) -> Option<String> {
-    let mut current = owner.to_owned();
-    for _ in 0..16 {
-        if let Some(target) = methods.get(&(current.clone(), callee.to_owned())) {
-            return Some(target.clone());
-        }
-        current = heritage.get(&current)?.clone();
-    }
-    None
-}
-
-fn heritage_index(corpus: &FileExtraction) -> HashMap<String, String> {
-    corpus
-        .edges
-        .iter()
-        .filter(|edge| edge.relation == "inherits")
-        .map(|edge| (edge.source.clone(), edge.target.clone()))
-        .collect()
-}
-
-fn class_id(corpus: &FileExtraction, path: &str, name: &str) -> Option<String> {
-    corpus.nodes.iter().find_map(|node| {
-        (node.source_file == path && node.label == name && node.callable_class)
-            .then(|| node.id.clone())
-    })
-}
-
-fn unique_class(corpus: &FileExtraction, name: &str) -> Option<String> {
-    let matches: Vec<&str> = corpus
-        .nodes
-        .iter()
-        .filter(|node| node.label == name && node.callable_class && is_js_ts(&node.source_file))
-        .map(|node| node.id.as_str())
-        .collect();
-    match matches.as_slice() {
-        [id] => Some((*id).to_owned()),
-        _ => None,
-    }
-}
-
-fn typed_scope(corpus: &FileExtraction, call: &crate::schema::RawCall) -> bool {
-    if corpus
-        .edges
-        .iter()
-        .any(|edge| edge.relation == "method" && edge.target == call.caller_nid)
-    {
-        return true;
-    }
-    corpus.edges.iter().any(|edge| {
-        edge.relation == "contains"
-            && edge.target == call.caller_nid
-            && corpus.nodes.iter().any(|node| {
-                node.id == edge.source
-                    && node.source_file == call.source_file
-                    && node.label == file_label(&node.source_file)
+impl MemberIndex {
+    fn new(corpus: &FileExtraction) -> Self {
+        let labels: HashMap<&str, (&str, &str, bool, bool)> = corpus
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    node.id.as_str(),
+                    (
+                        node.label.as_str(),
+                        node.source_file.as_str(),
+                        node.callable,
+                        node.callable_class,
+                    ),
+                )
             })
-    })
-}
-
-fn visible_type(corpus: &FileExtraction, path: &str, name: &str) -> Option<String> {
-    let matches: Vec<&str> = corpus
-        .nodes
-        .iter()
-        .filter(|node| {
-            node.label == name
-                && node.callable_class
-                && is_js_ts(&node.source_file)
-                && (node.source_file == path
-                    || imported_symbol(corpus, path, &node.id)
-                    || imported_file(corpus, path, &node.source_file))
-        })
-        .map(|node| node.id.as_str())
-        .collect();
-    match matches.as_slice() {
-        [id] => Some((*id).to_owned()),
-        _ => None,
+            .collect();
+        let mut methods = HashMap::new();
+        let mut method_owner = HashMap::new();
+        let mut heritage = HashMap::new();
+        let mut contains_parent = HashMap::new();
+        let mut imported_symbols = HashSet::new();
+        let mut imported_files: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut file_imports: HashMap<String, Vec<String>> = HashMap::new();
+        for edge in &corpus.edges {
+            match edge.relation.as_str() {
+                "method" => {
+                    method_owner.insert(edge.target.clone(), edge.source.clone());
+                    if let Some((label, _, _, _)) = labels.get(edge.target.as_str()) {
+                        let name = label.trim_end_matches("()").trim_start_matches('.');
+                        methods.insert((edge.source.clone(), name.to_owned()), edge.target.clone());
+                    }
+                }
+                "inherits" => {
+                    heritage.insert(edge.source.clone(), edge.target.clone());
+                }
+                "contains" => {
+                    contains_parent.insert(edge.target.clone(), edge.source.clone());
+                }
+                "imports" => {
+                    imported_symbols.insert((edge.source_file.clone(), edge.target.clone()));
+                    if let Some((_, file, _, _)) = labels.get(edge.target.as_str()) {
+                        imported_files
+                            .entry(edge.source_file.clone())
+                            .or_default()
+                            .insert((*file).to_owned());
+                    }
+                }
+                "imports_from" => {
+                    if let Some((label, file, _, _)) = labels.get(edge.target.as_str())
+                        && *label == file_label(file)
+                    {
+                        file_imports
+                            .entry(edge.source_file.clone())
+                            .or_default()
+                            .push((*file).to_owned());
+                    }
+                    if let Some((_, file, _, _)) = labels.get(edge.target.as_str()) {
+                        imported_files
+                            .entry(edge.source_file.clone())
+                            .or_default()
+                            .insert((*file).to_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut classes_by_file = HashMap::new();
+        let mut class_file = HashMap::new();
+        let mut classes_by_name: HashMap<String, Vec<String>> = HashMap::new();
+        let mut file_nodes = HashMap::new();
+        let mut nodes_by_file: HashMap<String, Vec<(String, String, bool)>> = HashMap::new();
+        for node in &corpus.nodes {
+            if node.label == file_label(&node.source_file) {
+                file_nodes.insert(node.source_file.clone(), node.id.clone());
+            }
+            if node.callable_class && is_js_ts(&node.source_file) {
+                classes_by_file.insert(
+                    (node.source_file.clone(), node.label.clone()),
+                    node.id.clone(),
+                );
+                class_file.insert(node.id.clone(), node.source_file.clone());
+                classes_by_name
+                    .entry(node.label.clone())
+                    .or_default()
+                    .push(node.id.clone());
+            }
+            if is_js_ts(&node.source_file) {
+                nodes_by_file
+                    .entry(node.source_file.clone())
+                    .or_default()
+                    .push((node.id.clone(), node.label.clone(), node.callable));
+            }
+        }
+        let _ = file_imports;
+        Self {
+            methods,
+            method_owner,
+            heritage,
+            classes_by_file,
+            class_file,
+            classes_by_name,
+            contains_parent,
+            file_nodes,
+            imported_symbols,
+            imported_files,
+            nodes_by_file,
+        }
     }
-}
 
-fn imported_file(corpus: &FileExtraction, from: &str, to: &str) -> bool {
-    corpus.edges.iter().any(|edge| {
-        edge.source_file == from
-            && (edge.relation == "imports_from" || edge.relation == "imports")
-            && corpus
-                .nodes
-                .iter()
-                .any(|node| node.id == edge.target && node.source_file == to)
-    })
-}
+    fn class_in_file(&self, path: &str, name: &str) -> Option<String> {
+        self.classes_by_file
+            .get(&(path.to_owned(), name.to_owned()))
+            .cloned()
+    }
 
-fn namespace_member(
-    corpus: &FileExtraction,
-    path: &str,
-    receiver: &str,
-    callee: &str,
-) -> Option<String> {
-    let imported_files: Vec<&str> = corpus
-        .edges
-        .iter()
-        .filter(|edge| edge.source_file == path && edge.relation == "imports_from")
-        .filter_map(|edge| {
-            corpus.nodes.iter().find_map(|node| {
-                (node.id == edge.target && node.label == file_label(&node.source_file))
-                    .then_some(node.source_file.as_str())
+    fn unique_class(&self, name: &str) -> Option<String> {
+        match self.classes_by_name.get(name).map(Vec::as_slice) {
+            Some([id]) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    fn inherited_method(&self, owner: &str, callee: &str) -> Option<String> {
+        let mut current = owner.to_owned();
+        for _ in 0..16 {
+            if let Some(target) = self.methods.get(&(current.clone(), callee.to_owned())) {
+                return Some(target.clone());
+            }
+            current = self.heritage.get(&current)?.clone();
+        }
+        None
+    }
+
+    fn typed_scope(&self, call: &crate::schema::RawCall) -> bool {
+        if self.method_owner.contains_key(&call.caller_nid) {
+            return true;
+        }
+        self.contains_parent
+            .get(&call.caller_nid)
+            .is_some_and(|parent| self.file_nodes.get(&call.source_file) == Some(parent))
+    }
+
+    fn visible_type(&self, path: &str, name: &str) -> Option<String> {
+        let matches: Vec<&String> = self
+            .classes_by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|id| {
+                self.classes_by_file
+                    .get(&(path.to_owned(), name.to_owned()))
+                    .is_some_and(|local| local == *id)
+                    || self
+                        .imported_symbols
+                        .contains(&(path.to_owned(), (*id).clone()))
+                    || self.class_file.get(*id).is_some_and(|file| {
+                        self.imported_files
+                            .get(path)
+                            .is_some_and(|files| files.contains(file))
+                    })
             })
-        })
-        .collect();
-    let _ = receiver;
-    let matches: Vec<&str> = corpus
-        .nodes
-        .iter()
-        .filter(|node| {
-            imported_files.contains(&node.source_file.as_str())
-                && node.label.trim_end_matches("()") == callee
-                && node.callable
-                && !node.label.starts_with('.')
-        })
-        .map(|node| node.id.as_str())
-        .collect();
-    match matches.as_slice() {
-        [id] => Some((*id).to_owned()),
-        _ => None,
+            .collect();
+        match matches.as_slice() {
+            [id] => Some((*id).clone()),
+            _ => None,
+        }
+    }
+
+    fn namespace_member(&self, path: &str, receiver: &str, callee: &str) -> Option<String> {
+        let _ = receiver;
+        let imported = self.imported_files.get(path)?;
+        let mut matches = Vec::new();
+        for file in imported {
+            let Some(nodes) = self.nodes_by_file.get(file) else {
+                continue;
+            };
+            for (id, label, callable) in nodes {
+                if *callable && !label.starts_with('.') && label.trim_end_matches("()") == callee {
+                    matches.push(id.clone());
+                }
+            }
+        }
+        match matches.as_slice() {
+            [id] => Some(id.clone()),
+            _ => None,
+        }
     }
 }
 
 fn file_label(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
-}
-
-fn imported_symbol(corpus: &FileExtraction, from: &str, target: &str) -> bool {
-    corpus
-        .edges
-        .iter()
-        .any(|edge| edge.source_file == from && edge.relation == "imports" && edge.target == target)
 }
 
 fn member_edge(call: &crate::schema::RawCall, target: &str, confidence: Confidence) -> Edge {

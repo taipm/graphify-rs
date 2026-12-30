@@ -1,6 +1,5 @@
 // Ported from graphify/extractors/resolution.py:1851-1892
 
-use std::fs;
 use std::path::Path;
 
 use crate::ids::{file_stem, make_id};
@@ -10,9 +9,30 @@ use crate::schema::{Edge, FileExtraction};
 
 pub(super) fn emit_local_reexports(root: &Path, corpus: &mut FileExtraction) {
     let files = js_files(corpus);
+    let nodes: std::collections::HashMap<&str, &crate::schema::Node> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let file_nodes: std::collections::HashMap<&str, &str> = corpus
+        .nodes
+        .iter()
+        .filter(|node| node.label == file_name(&node.source_file))
+        .map(|node| (node.source_file.as_str(), node.id.as_str()))
+        .collect();
+    let mut imports_by_file: std::collections::HashMap<&str, Vec<&crate::schema::Edge>> =
+        std::collections::HashMap::new();
+    for edge in &corpus.edges {
+        if edge.relation == "imports" {
+            imports_by_file
+                .entry(edge.source_file.as_str())
+                .or_default()
+                .push(edge);
+        }
+    }
     let mut extra = Vec::new();
     for path in &files {
-        let Ok(source) = fs::read_to_string(root.join(path)) else {
+        let Some(source) = crate::resolve::ts_parse::read_source(root, path) else {
             continue;
         };
         let Some(tree) = parse(path, &source) else {
@@ -22,8 +42,12 @@ pub(super) fn emit_local_reexports(root: &Path, corpus: &mut FileExtraction) {
         let mut stack = vec![tree.root_node()];
         while let Some(node) = stack.pop() {
             if node.kind() == "export_statement" && module_of(node, &source).is_none() {
-                for name in exported_locals(node, &source) {
-                    if let Some(target) = imported_module(corpus, path, &name) {
+                let mut names = exported_locals(node, &source);
+                names.extend(exported_aliases(node, &source));
+                for name in names {
+                    if let Some(target) =
+                        imported_module(&nodes, &file_nodes, &imports_by_file, path, &name)
+                    {
                         extra.push(Edge {
                             source: file_id.clone(),
                             target,
@@ -45,6 +69,28 @@ pub(super) fn emit_local_reexports(root: &Path, corpus: &mut FileExtraction) {
     corpus.edges.extend(extra);
 }
 
+fn exported_aliases(node: tree_sitter::Node, source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let Some(declaration) = node.child_by_field_name("declaration") else {
+        return names;
+    };
+    if declaration.kind() != "lexical_declaration" {
+        return names;
+    }
+    for child in crate::syntax::children(declaration) {
+        if child.kind() != "variable_declarator" {
+            continue;
+        }
+        let Some(value) = child.child_by_field_name("value") else {
+            continue;
+        };
+        if value.kind() == "identifier" {
+            names.push(crate::syntax::text(value, source).to_owned());
+        }
+    }
+    names
+}
+
 fn exported_locals(node: tree_sitter::Node, source: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut stack = vec![node];
@@ -62,23 +108,20 @@ fn exported_locals(node: tree_sitter::Node, source: &str) -> Vec<String> {
     names
 }
 
-fn imported_module(corpus: &FileExtraction, path: &str, name: &str) -> Option<String> {
-    let symbol = corpus.edges.iter().find(|edge| {
-        edge.source_file == path
-            && edge.relation == "imports"
-            && corpus
-                .nodes
-                .iter()
-                .any(|node| node.id == edge.target && node.label.trim_end_matches("()") == name)
+fn imported_module(
+    nodes: &std::collections::HashMap<&str, &crate::schema::Node>,
+    file_nodes: &std::collections::HashMap<&str, &str>,
+    imports_by_file: &std::collections::HashMap<&str, Vec<&crate::schema::Edge>>,
+    path: &str,
+    name: &str,
+) -> Option<String> {
+    let symbol = imports_by_file.get(path)?.iter().find(|edge| {
+        nodes
+            .get(edge.target.as_str())
+            .is_some_and(|node| node.label.trim_end_matches("()") == name)
     })?;
-    let source_file = corpus
-        .nodes
-        .iter()
-        .find(|node| node.id == symbol.target)?
-        .source_file
-        .clone();
-    corpus.nodes.iter().find_map(|node| {
-        (node.source_file == source_file && node.label == file_name(&node.source_file))
-            .then(|| node.id.clone())
-    })
+    let source_file = &nodes.get(symbol.target.as_str())?.source_file;
+    file_nodes
+        .get(source_file.as_str())
+        .map(|id| (*id).to_owned())
 }

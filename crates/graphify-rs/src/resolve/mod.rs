@@ -30,8 +30,9 @@ mod ts_collapse;
 mod ts_exports;
 mod ts_imports;
 mod ts_index;
+mod ts_lookup;
 mod ts_members;
-mod ts_parse;
+pub(crate) mod ts_parse;
 mod ts_reexport;
 mod typescript;
 

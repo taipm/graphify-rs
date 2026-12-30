@@ -105,6 +105,12 @@ fn pair(edge: &Edge) -> (String, String) {
 }
 
 fn wins(incoming: &Edge, existing: &Edge) -> bool {
+    if incoming.relation == "calls" && existing.relation == "contains" {
+        return true;
+    }
+    if incoming.relation == "contains" && existing.relation == "calls" {
+        return false;
+    }
     let reverse = incoming.source == existing.target && incoming.target == existing.source;
     if reverse
         && STRUCTURAL.contains(&existing.relation.as_str())

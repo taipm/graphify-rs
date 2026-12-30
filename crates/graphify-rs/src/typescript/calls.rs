@@ -145,10 +145,10 @@ fn walk(
             node.kind(),
             "arrow_function" | "function_expression" | "function" | "generator_function"
         );
-        if tracked {
+        if tracked || node.kind() == "method_definition" {
             return;
         }
-        if !closure && !nested_declaration && node.kind() != "method_definition" {
+        if !closure && !nested_declaration {
             return;
         }
     }

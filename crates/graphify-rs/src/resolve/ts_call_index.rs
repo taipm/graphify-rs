@@ -1,12 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::Path;
 
 use crate::schema::FileExtraction;
 use crate::typescript::paths::resolve_specifier;
 
 pub(super) struct CallIndex {
-    pub(super) methods: HashSet<String>,
     constructors: HashMap<String, String>,
     file_ids: HashMap<String, String>,
     pub(super) file_nodes: HashSet<String>,
@@ -20,15 +18,13 @@ impl CallIndex {
             .iter()
             .map(|node| (node.id.as_str(), node.label.as_str()))
             .collect();
-        let mut methods = HashSet::new();
         let mut constructors = HashMap::new();
         let mut imports_from = HashSet::new();
         for edge in &corpus.edges {
-            if edge.relation == "method" {
-                methods.insert(edge.target.clone());
-                if labels.get(edge.target.as_str()) == Some(&".constructor()") {
-                    constructors.insert(edge.source.clone(), edge.target.clone());
-                }
+            if edge.relation == "method"
+                && labels.get(edge.target.as_str()) == Some(&".constructor()")
+            {
+                constructors.insert(edge.source.clone(), edge.target.clone());
             }
             if edge.relation == "imports_from" || edge.relation == "re_exports" {
                 imports_from.insert((edge.source.clone(), edge.target.clone()));
@@ -43,7 +39,6 @@ impl CallIndex {
             }
         }
         Self {
-            methods,
             constructors,
             file_ids,
             file_nodes,
@@ -74,7 +69,7 @@ pub(super) fn local_imports(
     let exports = crate::resolve::ts_imports::exports(root, corpus);
     let mut locals = HashMap::new();
     for path in crate::resolve::ts_imports::js_files(corpus) {
-        let Ok(source) = fs::read_to_string(root.join(&path)) else {
+        let Some(source) = crate::resolve::ts_parse::read_source(root, &path) else {
             continue;
         };
         let Some(tree) = crate::resolve::ts_parse::parse(&path, &source) else {

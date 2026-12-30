@@ -2,7 +2,6 @@
 // and graphify/extractors/resolution.py:2896-2940 and graphify/extractors/resolution.py:3380-3463
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use crate::ids::{file_stem, make_id};
@@ -14,6 +13,7 @@ use crate::typescript::is_js_ts;
 use crate::typescript::paths::resolve_specifier;
 
 pub fn bind(root: &Path, corpus: &mut FileExtraction) {
+    crate::resolve::ts_lookup::clear_lookup();
     let files = js_files(corpus);
     let symbols = symbol_index(corpus);
     let exports = crate::resolve::ts_exports::export_index(root, corpus, &symbols);
@@ -21,6 +21,7 @@ pub fn bind(root: &Path, corpus: &mut FileExtraction) {
     for path in &files {
         bind_file(root, path, corpus, &exports, &defaults);
     }
+    crate::resolve::ts_lookup::clear_lookup();
     retarget_reexports(corpus, &exports);
     resolve_imported_refs(corpus);
     crate::resolve::ts_bind::retarget_named_imports(root, corpus, &exports);
@@ -78,7 +79,7 @@ fn symbol_index(corpus: &FileExtraction) -> HashMap<(String, String), String> {
 fn default_exports(root: &Path, files: &[String]) -> HashMap<String, String> {
     let mut defaults = HashMap::new();
     for path in files {
-        let Ok(source) = fs::read_to_string(root.join(path)) else {
+        let Some(source) = crate::resolve::ts_parse::read_source(root, path) else {
             continue;
         };
         if let Some(name) = default_export_name(path, &source) {
@@ -95,7 +96,7 @@ fn bind_file(
     symbols: &HashMap<(String, String), String>,
     defaults: &HashMap<String, String>,
 ) {
-    let Ok(source) = fs::read_to_string(root.join(path)) else {
+    let Some(source) = crate::resolve::ts_parse::read_source(root, path) else {
         return;
     };
     let Some(tree) = parse(path, &source) else {
@@ -117,6 +118,20 @@ fn bind_file(
 }
 
 fn retarget_reexports(corpus: &mut FileExtraction, symbols: &HashMap<(String, String), String>) {
+    let nodes: HashMap<&str, &crate::schema::Node> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut reexports_by_file: HashMap<&str, Vec<&str>> = HashMap::new();
+    for edge in &corpus.edges {
+        if edge.relation == "re_exports" {
+            reexports_by_file
+                .entry(edge.source_file.as_str())
+                .or_default()
+                .push(edge.target.as_str());
+        }
+    }
     let pending: Vec<(usize, String, String)> = corpus
         .edges
         .iter()
@@ -124,14 +139,13 @@ fn retarget_reexports(corpus: &mut FileExtraction, symbols: &HashMap<(String, St
         .filter(|(_, edge)| edge.relation == "re_exports")
         .filter(|(_, edge)| {
             edge.context.as_deref() != Some("export")
-                && !corpus.nodes.iter().any(|node| {
-                    node.id == edge.target
-                        && node.label.trim_end_matches("()")
-                            == edge
-                                .target
-                                .rsplit('_')
-                                .next()
-                                .unwrap_or(edge.target.as_str())
+                && !nodes.get(edge.target.as_str()).is_some_and(|node| {
+                    node.label.trim_end_matches("()")
+                        == edge
+                            .target
+                            .rsplit('_')
+                            .next()
+                            .unwrap_or(edge.target.as_str())
                 })
         })
         .map(|(index, edge)| {
@@ -146,14 +160,13 @@ fn retarget_reexports(corpus: &mut FileExtraction, symbols: &HashMap<(String, St
         .collect();
     let mut updates = Vec::new();
     for (index, source_file, name) in pending {
-        let files: Vec<String> = corpus
-            .edges
-            .iter()
-            .filter(|other| other.source_file == source_file && other.relation == "re_exports")
-            .filter_map(|other| {
-                corpus.nodes.iter().find_map(|node| {
-                    (node.id == other.target && node.label == file_name(&node.source_file))
-                        .then(|| node.source_file.clone())
+        let files: Vec<String> = reexports_by_file
+            .get(source_file.as_str())
+            .into_iter()
+            .flatten()
+            .filter_map(|target| {
+                nodes.get(target).and_then(|node| {
+                    (node.label == file_name(&node.source_file)).then(|| node.source_file.clone())
                 })
             })
             .collect();
@@ -385,18 +398,6 @@ fn resolve_type(corpus: &FileExtraction, path: &str, name: &str) -> Option<Strin
     imported.map(|edge| edge.target.clone())
 }
 
-fn star_reexport(corpus: &FileExtraction, from: &str, to: &str) -> bool {
-    !corpus.edges.iter().any(|edge| {
-        edge.source_file == from
-            && edge.relation == "re_exports"
-            && corpus.nodes.iter().any(|node| {
-                node.id == edge.target
-                    && node.source_file == to
-                    && node.label != file_name(&node.source_file)
-            })
-    })
-}
-
 pub(super) fn lookup_export_ci(
     symbols: &HashMap<(String, String), String>,
     corpus: &FileExtraction,
@@ -437,51 +438,7 @@ fn lookup_export(
     target: &str,
     name: &str,
 ) -> Option<String> {
-    lookup_export_seen(symbols, corpus, target, name, &mut Vec::new())
-}
-
-fn lookup_export_seen(
-    symbols: &HashMap<(String, String), String>,
-    corpus: &FileExtraction,
-    target: &str,
-    name: &str,
-    seen: &mut Vec<String>,
-) -> Option<String> {
-    if seen.iter().any(|item| item == target) || seen.len() > 12 {
-        return None;
-    }
-    seen.push(target.to_owned());
-    if let Some(id) = symbols.get(&(target.to_owned(), name.to_owned())) {
-        return Some(id.clone());
-    }
-    let want = crate::ids::normalize_id(name);
-    let folded: Vec<String> = symbols
-        .iter()
-        .filter(|((file, label), _)| file == target && crate::ids::normalize_id(label) == want)
-        .map(|(_, id)| id.clone())
-        .collect();
-    if let [id] = folded.as_slice() {
-        return Some(id.clone());
-    }
-    let file_id = make_id(&[&file_stem(target)]);
-    for edge in &corpus.edges {
-        if edge.source != file_id || edge.relation != "re_exports" {
-            continue;
-        }
-        if let Some(node) = corpus.nodes.iter().find(|node| node.id == edge.target) {
-            let label = node.label.trim_end_matches("()");
-            if label == name {
-                return Some(node.id.clone());
-            }
-            if node.label == file_name(&node.source_file)
-                && star_reexport(corpus, target, &node.source_file)
-                && let Some(id) = lookup_export_seen(symbols, corpus, &node.source_file, name, seen)
-            {
-                return Some(id);
-            }
-        }
-    }
-    None
+    crate::resolve::ts_lookup::lookup_export_seen(symbols, corpus, target, name, &mut Vec::new())
 }
 
 fn symbol_import(file_id: &str, target: &str, path: &str, line: usize) -> Edge {

@@ -236,6 +236,121 @@ fn destructured_require_binds_the_exported_name() {
 }
 
 #[test]
+fn imported_binding_reexported_as_a_const_emits_re_exports() {
+    let root = scratch("const-reexport");
+    put(&root, "a.ts", "export function foo() { return 1 }\n");
+    put(
+        &root,
+        "index.ts",
+        "import { foo } from './a'\nexport const Foo = foo\n",
+    );
+    let graph = graph(&root);
+    assert!(has_edge(&graph, "index", "re_exports", "a", "EXTRACTED"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn member_and_object_const_exports_do_not_invent_re_exports() {
+    let root = scratch("const-variants");
+    put(
+        &root,
+        "a.ts",
+        "export const imported = { member() { return 1 } }\nexport function left() { return 1 }\nexport function right() { return 2 }\n",
+    );
+    put(
+        &root,
+        "index.ts",
+        "import { imported, left, right } from './a'\nexport const picked = imported.member\nexport const api = { left, right }\n",
+    );
+    let graph = graph(&root);
+    assert!(!has_edge(&graph, "index", "re_exports", "a", "EXTRACTED"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn nested_function_call_is_direct_and_suppresses_the_callback_ref() {
+    let root = scratch("nested-call");
+    put(
+        &root,
+        "utils.ts",
+        "export function abort(signal: { addEventListener(name: string, fn: () => void): void }) {\n  trigger()\n  signal.addEventListener('abort', trigger)\n  function trigger() { return 1 }\n}\n",
+    );
+    let graph = graph(&root);
+    assert!(has_edge(
+        &graph,
+        "utils_abort",
+        "calls",
+        "utils_abort_trigger",
+        "EXTRACTED"
+    ));
+    assert!(!has_edge(
+        &graph,
+        "utils_abort",
+        "indirect_call",
+        "utils_abort_trigger",
+        "INFERRED"
+    ));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn object_method_callback_refs_match_upstream() {
+    let root = scratch("object-method");
+    put(
+        &root,
+        "obs.ts",
+        "function pipeReducer(prev: number) { return prev }\nexport function observable() {\n  const self = {\n    subscribe() {\n      function unsubscribe() { return 1 }\n      return { unsubscribe }\n    },\n    pipe(operations: number[]) {\n      return operations.reduce(pipeReducer, 0)\n    },\n  }\n  return self\n}\n",
+    );
+    let graph = graph(&root);
+    assert!(!has_edge(
+        &graph,
+        "obs_observable",
+        "indirect_call",
+        "obs_observable_unsubscribe",
+        "INFERRED"
+    ));
+    assert!(!has_edge(
+        &graph,
+        "obs_observable",
+        "indirect_call",
+        "obs_pipereducer",
+        "INFERRED"
+    ));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn callback_argument_is_omitted_when_the_same_function_is_called() {
+    let root = scratch("callback-dedup");
+    put(
+        &root,
+        "utils.ts",
+        "export function isAsyncIterable(value: unknown) { return false }\n",
+    );
+    put(
+        &root,
+        "resp.ts",
+        "import { isAsyncIterable } from './utils'\nfunction isDataStream(v: unknown) {\n  if (isAsyncIterable(v)) { return true }\n  return Object.values(v as object).some(isAsyncIterable)\n}\n",
+    );
+    let graph = graph(&root);
+    assert!(has_edge(
+        &graph,
+        "resp_isdatastream",
+        "calls",
+        "utils_isasynciterable",
+        "EXTRACTED"
+    ));
+    assert!(!has_edge(
+        &graph,
+        "resp_isdatastream",
+        "indirect_call",
+        "utils_isasynciterable",
+        "INFERRED"
+    ));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn renamed_barrel_export_resolves_the_call() {
     let root = scratch("rename-call");
     put(&root, "x.ts", "export function original() { return 1 }\n");
@@ -422,6 +537,48 @@ fn mixed_language_resolution_stays_within_the_time_bound() {
         elapsed.as_secs_f64()
     );
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn doubling_a_mixed_corpus_grows_time_subquadratically() {
+    let small = mixed_corpus("scale-small", 400, 80);
+    let large = mixed_corpus("scale-large", 800, 160);
+    let small_time = extract_seconds(&small);
+    let large_time = extract_seconds(&large);
+    let _ = fs::remove_dir_all(&small);
+    let _ = fs::remove_dir_all(&large);
+    assert!(
+        large_time <= small_time * 2.5 + 0.05,
+        "doubling grew from {small_time:.3}s to {large_time:.3}s"
+    );
+}
+
+fn mixed_corpus(name: &str, rust_files: usize, ts_files: usize) -> PathBuf {
+    let root = scratch(name);
+    for index in 0..rust_files {
+        put(
+            &root,
+            &format!("rs/m{index}.rs"),
+            &format!("pub fn f{index}() -> i32 {{ {index} }}\n"),
+        );
+    }
+    for index in 0..ts_files {
+        put(
+            &root,
+            &format!("ts/f{index}.ts"),
+            &format!(
+                "export class Box{index} {{ value() {{ return {index} }} }}\nexport function run{index}(box: Box{index}) {{ return box.value() }}\n"
+            ),
+        );
+    }
+    root
+}
+
+fn extract_seconds(root: &Path) -> f64 {
+    let started = Instant::now();
+    let extracted = extract_graph(root, &discover(root).files);
+    assert!(!extracted.graph.nodes.is_empty());
+    started.elapsed().as_secs_f64()
 }
 
 #[test]

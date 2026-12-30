@@ -1,7 +1,6 @@
 // Ported from graphify/extractors/resolution.py:2368-2433 and graphify/extractors/resolution.py:3380-3463
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use crate::resolve::ts_imports::js_files;
@@ -20,7 +19,7 @@ pub(super) fn export_index(
     let mut locals = Vec::new();
     let mut imports: Vec<(String, String, String, String)> = Vec::new();
     for path in js_files(corpus) {
-        let Ok(source) = fs::read_to_string(root.join(&path)) else {
+        let Some(source) = crate::resolve::ts_parse::read_source(root, &path) else {
             continue;
         };
         let Some(tree) = parse(&path, &source) else {
@@ -117,6 +116,29 @@ fn collect_locals(
         return;
     }
     if node.kind() == "export_statement" && module_of(node, source).is_none() {
+        if let Some(declaration) = node.child_by_field_name("declaration")
+            && declaration.kind() == "lexical_declaration"
+        {
+            let mut cursor = declaration.walk();
+            for child in declaration.children(&mut cursor) {
+                if child.kind() != "variable_declarator" {
+                    continue;
+                }
+                let Some(name) = child.child_by_field_name("name") else {
+                    continue;
+                };
+                let Some(value) = child.child_by_field_name("value") else {
+                    continue;
+                };
+                if name.kind() == "identifier" && value.kind() == "identifier" {
+                    locals.push((
+                        path.to_owned(),
+                        crate::syntax::text(name, source).to_owned(),
+                        crate::syntax::text(value, source).to_owned(),
+                    ));
+                }
+            }
+        }
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.kind() != "export_clause" {

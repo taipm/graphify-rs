@@ -35,6 +35,7 @@ pub fn extract_graph(root: &Path, files: &[SourceFile]) -> Extracted {
 }
 
 pub fn extract_graph_in(root: &Path, files: &[SourceFile], out_dir: &Path) -> Extracted {
+    crate::resolve::ts_parse::clear_parse_cache();
     let python_scope = python_scope(files);
     let outcomes: Vec<(bool, Result<FileExtraction, String>)> = files
         .par_iter()

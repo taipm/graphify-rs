@@ -20,6 +20,7 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
     let locals = local_imports(root, corpus);
     let index = CallIndex::new(corpus);
     let mut extra = Vec::new();
+    let mut sites = CallSites::new(&corpus.edges);
     for call in pending {
         if call.is_member_call {
             corpus.raw_calls.push(call);
@@ -32,30 +33,7 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
             continue;
         }
         if let Some(edge) = resolve_one(&call, &by_name, &imports, &locals, corpus, &index) {
-            let site = corpus
-                .edges
-                .iter()
-                .position(|seen| provisional_site(seen, &edge, &call.callee, &index))
-                .map(|index| (false, index))
-                .or_else(|| {
-                    extra
-                        .iter()
-                        .position(|seen| provisional_site(seen, &edge, &call.callee, &index))
-                        .map(|index| (true, index))
-                })
-                .or_else(|| {
-                    corpus
-                        .edges
-                        .iter()
-                        .position(|seen| same_call_target(seen, &edge))
-                        .map(|index| (false, index))
-                })
-                .or_else(|| {
-                    extra
-                        .iter()
-                        .position(|seen| same_call_target(seen, &edge))
-                        .map(|index| (true, index))
-                });
+            let site = sites.find(&corpus.edges, &extra, &edge, &call.callee, &index);
             if let Some((from_extra, index)) = site {
                 let previous = if from_extra {
                     &mut extra[index]
@@ -73,11 +51,22 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
                     }),
                 );
             } else {
+                sites.push_extra(extra.len(), &edge);
                 extra.push(edge);
             }
         }
     }
     corpus.edges.extend(extra);
+    let direct: std::collections::HashSet<(String, String)> = corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation == "calls")
+        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .collect();
+    corpus.edges.retain(|edge| {
+        edge.relation != "indirect_call"
+            || !direct.contains(&(edge.source.clone(), edge.target.clone()))
+    });
     retarget_type_calls(corpus);
     attribute_underscore_callers(corpus);
 }
@@ -146,14 +135,13 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
 }
 
 fn attribute_underscore_callers(corpus: &mut FileExtraction) {
-    let nodes: Vec<(String, String, String)> = corpus
+    let nodes: HashMap<&str, (&str, &str)> = corpus
         .nodes
         .iter()
         .map(|node| {
             (
-                node.id.clone(),
-                node.label.clone(),
-                node.source_file.clone(),
+                node.id.as_str(),
+                (node.label.as_str(), node.source_file.as_str()),
             )
         })
         .collect();
@@ -162,8 +150,7 @@ fn attribute_underscore_callers(corpus: &mut FileExtraction) {
         if edge.relation != "calls" || edge.confidence != crate::schema::Confidence::Extracted {
             continue;
         }
-        let Some((_, label, source_file)) = nodes.iter().find(|(id, _, _)| id == &edge.source)
-        else {
+        let Some((label, source_file)) = nodes.get(edge.source.as_str()).copied() else {
             continue;
         };
         if !label.starts_with('_') {
@@ -176,15 +163,14 @@ fn attribute_underscore_callers(corpus: &mut FileExtraction) {
             continue;
         }
         if !nodes
-            .iter()
-            .any(|(id, _, file)| id == &plain && file == source_file)
+            .get(plain.as_str())
+            .is_some_and(|(_, file)| *file == source_file)
         {
             continue;
         }
         let target_file = nodes
-            .iter()
-            .find(|(id, _, _)| id == &edge.target)
-            .map(|(_, _, file)| file.as_str())
+            .get(edge.target.as_str())
+            .map(|(_, file)| *file)
             .unwrap_or("");
         if target_file == source_file {
             continue;
@@ -197,6 +183,68 @@ fn attribute_underscore_callers(corpus: &mut FileExtraction) {
     corpus.edges.extend(extra);
 }
 
+struct CallSites {
+    by_site: HashMap<(String, String), Vec<(bool, usize)>>,
+    by_target: HashMap<(String, String), (bool, usize)>,
+}
+
+impl CallSites {
+    fn new(edges: &[Edge]) -> Self {
+        let mut sites = Self {
+            by_site: HashMap::new(),
+            by_target: HashMap::new(),
+        };
+        for (index, edge) in edges.iter().enumerate() {
+            sites.record(false, index, edge);
+        }
+        sites
+    }
+
+    fn record(&mut self, extra: bool, index: usize, edge: &Edge) {
+        if edge.relation != "calls" {
+            return;
+        }
+        let location = edge.source_location.clone().unwrap_or_default();
+        self.by_site
+            .entry((edge.source.clone(), location))
+            .or_default()
+            .push((extra, index));
+        self.by_target
+            .entry((edge.source.clone(), edge.target.clone()))
+            .or_insert((extra, index));
+    }
+
+    fn push_extra(&mut self, index: usize, edge: &Edge) {
+        self.record(true, index, edge);
+    }
+
+    fn find(
+        &self,
+        edges: &[Edge],
+        extra: &[Edge],
+        edge: &Edge,
+        callee: &str,
+        index: &CallIndex,
+    ) -> Option<(bool, usize)> {
+        let location = edge.source_location.clone().unwrap_or_default();
+        if let Some(slots) = self.by_site.get(&(edge.source.clone(), location)) {
+            for (from_extra, slot) in slots {
+                let seen = if *from_extra {
+                    &extra[*slot]
+                } else {
+                    &edges[*slot]
+                };
+                if provisional_site(seen, edge, callee, index) {
+                    return Some((*from_extra, *slot));
+                }
+            }
+        }
+        self.by_target
+            .get(&(edge.source.clone(), edge.target.clone()))
+            .copied()
+    }
+}
+
 fn provisional_site(seen: &Edge, edge: &Edge, callee: &str, index: &CallIndex) -> bool {
     if seen.relation != "calls"
         || seen.source != edge.source
@@ -206,10 +254,6 @@ fn provisional_site(seen: &Edge, edge: &Edge, callee: &str, index: &CallIndex) -
         return false;
     }
     seen.target == crate::ids::make_id(&[callee]) || index.file_nodes.contains(&seen.target)
-}
-
-fn same_call_target(seen: &Edge, edge: &Edge) -> bool {
-    seen.relation == "calls" && seen.source == edge.source && seen.target == edge.target
 }
 
 fn resolve_one(
@@ -232,16 +276,14 @@ fn resolve_one(
         .iter()
         .filter_map(|slot| corpus.nodes.get(*slot))
         .filter(|node| is_js_ts(&node.source_file) || node.source_file.is_empty())
-        .filter(|node| !index.methods.contains(node.id.as_str()))
+        .filter(|node| !node.label.starts_with('.'))
         .collect();
     let same: Vec<&crate::schema::Node> = nodes
         .iter()
         .copied()
         .filter(|node| node.source_file == call.source_file)
         .collect();
-    if let [target] = same.as_slice()
-        && !index.methods.contains(target.id.as_str())
-    {
+    if let [target] = same.as_slice() {
         return Some(call_edge(
             call,
             index
@@ -302,7 +344,7 @@ fn resolve_indirect(
             is_js_ts(&node.source_file)
                 && node.callable
                 && !node.callable_class
-                && !index.methods.contains(node.id.as_str())
+                && !node.label.starts_with('.')
         })
         .collect();
     let local: Vec<&crate::schema::Node> = candidates

@@ -1,8 +1,41 @@
 // Ported from graphify/extractors/resolution.py:2435-2525 and graphify/extractors/resolution.py:2614-2658
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use tree_sitter::Parser;
 
+thread_local! {
+    static TREES: RefCell<HashMap<String, (usize, tree_sitter::Tree)>> = RefCell::new(HashMap::new());
+    static SOURCES: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn clear_parse_cache() {
+    TREES.with(|cache| cache.borrow_mut().clear());
+    SOURCES.with(|cache| cache.borrow_mut().clear());
+}
+
+pub(super) fn read_source(root: &std::path::Path, path: &str) -> Option<String> {
+    if let Some(source) = SOURCES.with(|cache| cache.borrow().get(path).cloned()) {
+        return Some(source);
+    }
+    let source = std::fs::read_to_string(root.join(path)).ok()?;
+    SOURCES.with(|cache| {
+        cache.borrow_mut().insert(path.to_owned(), source.clone());
+    });
+    Some(source)
+}
+
 pub(super) fn parse(path: &str, source: &str) -> Option<tree_sitter::Tree> {
+    if let Some(tree) = TREES.with(|cache| {
+        cache
+            .borrow()
+            .get(path)
+            .filter(|(len, _)| *len == source.len())
+            .map(|(_, tree)| tree.clone())
+    }) {
+        return Some(tree);
+    }
     let mut parser = Parser::new();
     let grammar = if path.ends_with(".tsx")
         || path.ends_with(".jsx")
@@ -15,7 +48,13 @@ pub(super) fn parse(path: &str, source: &str) -> Option<tree_sitter::Tree> {
         crate::grammars::Grammar::TypeScript
     };
     parser.set_language(&grammar.into()).ok()?;
-    parser.parse(source, None)
+    let tree = parser.parse(source, None)?;
+    TREES.with(|cache| {
+        cache
+            .borrow_mut()
+            .insert(path.to_owned(), (source.len(), tree.clone()));
+    });
+    Some(tree)
 }
 
 pub(super) fn default_export_name(path: &str, source: &str) -> Option<String> {
