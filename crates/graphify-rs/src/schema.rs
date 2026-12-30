@@ -1,0 +1,257 @@
+// Ported from graphify/validate.py:4-7 and graphify/export.py:386-640
+
+use std::collections::BTreeSet;
+use std::ops::Not;
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+pub const SCHEMA_VERSION: u32 = 1;
+pub const GRAPHIFY_VERSION: &str = "0.9.137";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FileType {
+    #[default]
+    Code,
+    Document,
+    Paper,
+    Image,
+    Rationale,
+    Concept,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Default)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Confidence {
+    Ambiguous,
+    Inferred,
+    #[default]
+    Extracted,
+}
+
+impl Confidence {
+    pub const fn default_score(self) -> f64 {
+        match self {
+            Self::Extracted => 1.0,
+            Self::Inferred => 0.55,
+            Self::Ambiguous => 0.2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    Ast,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct Node {
+    pub id: String,
+    pub label: String,
+    #[serde(rename = "_callable", skip_serializing_if = "Not::not")]
+    pub callable: bool,
+    #[serde(rename = "_callable_class", skip_serializing_if = "Not::not")]
+    pub callable_class: bool,
+    #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+    #[serde(
+        rename = "_rust_declaration_count",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rust_declaration_count: Option<u32>,
+    #[serde(rename = "_rust_impl_key", skip_serializing_if = "Option::is_none")]
+    pub rust_impl_key: Option<String>,
+    #[serde(rename = "_rust_ret", skip_serializing_if = "Option::is_none")]
+    pub rust_ret: Option<String>,
+    #[serde(skip_serializing_if = "Not::not")]
+    pub external: bool,
+    pub file_type: FileType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub norm_label: Option<String>,
+    pub source_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub node_type: Option<String>,
+    #[serde(skip)]
+    pub origin_file: Option<String>,
+    #[serde(skip)]
+    pub rust_use_roots: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Evidence {
+    pub confidence: Confidence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence_score: Option<f64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RustUsePath {
+    pub root: String,
+    pub segments: Vec<String>,
+    pub absolute: bool,
+    pub written: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RustUseKind {
+    Plain,
+    Group,
+    Binding,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustReexport {
+    pub label: String,
+    pub root: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustUse {
+    pub kind: RustUseKind,
+    pub local_name: Option<String>,
+    pub reexport: Option<RustReexport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct Edge {
+    pub source: String,
+    pub target: String,
+    pub relation: String,
+    #[serde(rename = "_origin", skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+    #[serde(
+        rename = "_rust_use_module_path",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rust_use_path: Option<RustUsePath>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_seen: Vec<Evidence>,
+    pub confidence: Confidence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence_score: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    pub source_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<String>,
+    #[serde(skip_serializing_if = "Not::not")]
+    pub type_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    #[serde(skip)]
+    pub rust_use: Option<RustUse>,
+    #[serde(
+        rename = "_python_reexport_names",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    pub python_reexport_names: Vec<String>,
+    #[serde(skip)]
+    pub python_import: Option<PythonImport>,
+    #[serde(skip)]
+    pub local_alias: Option<String>,
+    #[serde(skip)]
+    pub python_body_import: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RustReceiver {
+    SelfType {
+        name: String,
+        impl_key: Option<String>,
+    },
+    Literal {
+        qualifier: String,
+    },
+    Factory {
+        callee: String,
+        qualifier: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RawCall {
+    pub caller_nid: String,
+    pub callee: String,
+    pub is_member_call: bool,
+    pub is_scoped_call: bool,
+    pub indirect: bool,
+    pub scope_qualifier: Option<String>,
+    pub receiver: Option<String>,
+    pub receiver_type: Option<String>,
+    pub context: Option<String>,
+    pub rust_receiver: Option<RustReceiver>,
+    pub python_receiver_local: bool,
+    pub python_receiver_shadowed: Option<bool>,
+    pub python_dotted_receiver: Option<String>,
+    pub python_ctor_receiver: Option<String>,
+    pub source_file: String,
+    pub source_location: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustModule {
+    pub file: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PythonImport {
+    pub module: String,
+    pub bindings: Vec<(String, String)>,
+    pub module_binding: bool,
+    pub target_file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FileExtraction {
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+    pub raw_calls: Vec<RawCall>,
+    pub rust_modules: Vec<RustModule>,
+    /// Local name -> absolute module for a module-level import the scan root cannot resolve.
+    pub python_unresolved:
+        std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GraphMetadata {
+    pub schema_version: u32,
+    pub graphify_version: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GraphJson {
+    pub directed: bool,
+    pub multigraph: bool,
+    pub graph: GraphMetadata,
+    pub nodes: Vec<Node>,
+    pub links: Vec<Edge>,
+    pub hyperedges: Vec<Value>,
+}
+
+impl GraphJson {
+    pub fn new(nodes: Vec<Node>, links: Vec<Edge>) -> Self {
+        Self {
+            directed: false,
+            multigraph: false,
+            graph: GraphMetadata {
+                schema_version: SCHEMA_VERSION,
+                graphify_version: GRAPHIFY_VERSION,
+            },
+            nodes,
+            links,
+            hyperedges: Vec::new(),
+        }
+    }
+}
