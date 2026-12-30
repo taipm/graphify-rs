@@ -12,6 +12,7 @@ mod py_calls;
 mod py_collapse;
 mod py_imports;
 mod py_members;
+mod py_uses;
 mod python;
 mod scope;
 mod stubs;
@@ -41,7 +42,7 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     stubs::rewire(&mut corpus, &stubs, &crates, root);
     py_imports::bind(root, &mut corpus);
     calls::resolve(&mut corpus, &crates);
-    py_imports::uses(&mut corpus);
+    py_uses::resolve(root, &mut corpus);
     let resolved = members::resolve(&corpus);
     corpus.edges.extend(resolved);
     let resolved = associated::resolve(&corpus, &crates);

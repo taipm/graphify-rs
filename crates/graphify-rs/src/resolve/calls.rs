@@ -56,7 +56,9 @@ struct CallResolver<'c> {
     by_name: HashMap<&'c str, Vec<&'c Node>>,
     file_ids: HashMap<&'c str, &'c str>,
     imports: HashSet<(&'c str, &'c str)>,
+    symbols: HashSet<(&'c str, &'c str)>,
     linked: HashSet<(&'c str, &'c str)>,
+    call_like: HashSet<(&'c str, &'c str)>,
     call_edges: HashMap<(&'c str, &'c str), usize>,
     known_edges: usize,
     crates: &'c Crates,
@@ -81,13 +83,21 @@ impl<'c> CallResolver<'c> {
             }
         }
         let mut imports = HashSet::new();
+        let mut symbols = HashSet::new();
         let mut linked = HashSet::new();
+        let mut call_like = HashSet::new();
         let mut call_edges = HashMap::new();
         for (index, edge) in corpus.edges.iter().enumerate() {
             let pair = (edge.source.as_str(), edge.target.as_str());
             linked.insert(pair);
+            if matches!(edge.relation.as_str(), "calls" | "indirect_call") {
+                call_like.insert(pair);
+            }
             if edge.relation == "calls" {
                 call_edges.entry(pair).or_insert(index);
+            }
+            if edge.relation == "imports" {
+                symbols.insert(pair);
             }
             let binding = edge
                 .rust_use
@@ -101,7 +111,9 @@ impl<'c> CallResolver<'c> {
             by_name,
             file_ids,
             imports,
+            symbols,
             linked,
+            call_like,
             call_edges,
             known_edges: corpus.edges.len(),
             crates,
@@ -116,19 +128,21 @@ impl<'c> CallResolver<'c> {
         if raw_call.is_member_call || LANGUAGE_GLOBALS.contains(&callee) {
             return;
         }
-        if raw_call.indirect {
-            self.resolve_indirect(raw_call);
+        if raw_call.indirect && language(&raw_call.source_file) != Some(Language::Python) {
             return;
         }
         if language(&raw_call.source_file) == Some(Language::Python)
             && BUILTIN_NAMES.contains(&callee)
+            && !raw_call.indirect
         {
             return;
         }
-        if self
-            .unresolved
-            .get(&raw_call.source_file)
-            .is_some_and(|names| names.contains_key(callee))
+        let local = raw_call.python_local.as_deref().unwrap_or(callee);
+        if !raw_call.indirect
+            && self
+                .unresolved
+                .get(&raw_call.source_file)
+                .is_some_and(|names| names.contains_key(local) || names.contains_key(callee))
         {
             return;
         }
@@ -156,9 +170,19 @@ impl<'c> CallResolver<'c> {
                 let defined = language(&node.source_file);
                 spoken.is_none() || defined.is_none() || defined == spoken
             })
+            .filter(|node| {
+                raw_call
+                    .python_import_file
+                    .as_deref()
+                    .is_none_or(|file| node.source_file == file)
+            })
             .collect();
         if let Some((target, confidence)) = self.choose(&candidates, raw_call) {
-            self.link(raw_call, target, confidence);
+            if raw_call.indirect {
+                self.link_indirect(raw_call, target);
+            } else {
+                self.link(raw_call, target, confidence);
+            }
         }
     }
 
@@ -169,16 +193,14 @@ impl<'c> CallResolver<'c> {
     ) -> Option<(&'c Node, Confidence)> {
         let caller_file = self.file_ids.get(raw_call.source_file.as_str()).copied();
         let imported = |node: &Node| {
-            caller_file
-                .zip(self.file_ids.get(node.source_file.as_str()).copied())
-                .is_some_and(|pair| self.imports.contains(&pair))
+            caller_file.is_some_and(|file| self.symbols.contains(&(file, node.id.as_str())))
+                || caller_file
+                    .zip(self.file_ids.get(node.source_file.as_str()).copied())
+                    .is_some_and(|pair| self.imports.contains(&pair))
         };
         let python = language(&raw_call.source_file) == Some(Language::Python);
         let (target, confidence) = if let [target] = candidates {
             let cross_file = target.source_file != raw_call.source_file;
-            if python && cross_file && !imported(target) {
-                return None;
-            }
             let confidence = if imported(target) || (python && !cross_file) {
                 Confidence::Extracted
             } else {
@@ -186,54 +208,54 @@ impl<'c> CallResolver<'c> {
             };
             (*target, confidence)
         } else {
-            let from_imports: Vec<&Node> = candidates
+            let symbol_matches: Vec<&Node> = candidates
                 .iter()
                 .copied()
-                .filter(|node| imported(node))
+                .filter(|node| {
+                    caller_file.is_some_and(|file| self.symbols.contains(&(file, node.id.as_str())))
+                })
                 .collect();
-            let target = match from_imports.as_slice() {
-                [target] => target,
-                _ if python => return None,
-                _ => closest(candidates, &raw_call.source_file)?,
-            };
-            let confidence = if python && matches!(from_imports.as_slice(), [_]) {
-                Confidence::Extracted
+            if let [target] = symbol_matches.as_slice() {
+                (*target, Confidence::Extracted)
             } else {
-                Confidence::Inferred
-            };
-            (target, confidence)
+                let from_imports: Vec<&Node> = candidates
+                    .iter()
+                    .copied()
+                    .filter(|node| imported(node))
+                    .collect();
+                let target = match from_imports.as_slice() {
+                    [target] => target,
+                    _ => closest(candidates, &raw_call.source_file)?,
+                };
+                let confidence = if from_imports.len() == 1
+                    && caller_file
+                        .is_some_and(|file| self.symbols.contains(&(file, target.id.as_str())))
+                {
+                    Confidence::Extracted
+                } else {
+                    Confidence::Inferred
+                };
+                (target, confidence)
+            }
         };
+        if python
+            && BUILTIN_NAMES.contains(&raw_call.callee.as_str())
+            && !caller_file.is_some_and(|file| self.symbols.contains(&(file, target.id.as_str())))
+        {
+            return None;
+        }
         (!target.source_file.is_empty()).then_some((target, confidence))
     }
 
-    fn resolve_indirect(&mut self, raw_call: &'c RawCall) {
-        if language(&raw_call.source_file) != Some(Language::Python) {
+    fn link_indirect(&mut self, raw_call: &'c RawCall, target: &'c Node) {
+        if !target.callable || target.callable_class || target.id == raw_call.caller_nid {
             return;
         }
-        let Some(candidates) = self.by_name.get(raw_call.callee.as_str()) else {
-            return;
-        };
-        let spoken = language(&raw_call.source_file);
-        let candidates: Vec<&Node> = candidates
-            .iter()
-            .copied()
-            .filter(|node| {
-                node.callable
-                    && !node.callable_class
-                    && node.source_file != raw_call.source_file
-                    && {
-                        let defined = language(&node.source_file);
-                        spoken.is_none() || defined.is_none() || defined == spoken
-                    }
-            })
-            .collect();
-        let target = match candidates.as_slice() {
-            [target] => *target,
-            _ => return,
-        };
-        if target.id == raw_call.caller_nid {
+        let pair = (raw_call.caller_nid.as_str(), target.id.as_str());
+        if !self.call_like.insert(pair) {
             return;
         }
+        self.linked.insert(pair);
         let mut edge = call_edge(raw_call, &target.id, Confidence::Inferred);
         edge.relation = "indirect_call".to_owned();
         edge.context = raw_call.context.clone();

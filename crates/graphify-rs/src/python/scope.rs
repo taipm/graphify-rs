@@ -223,3 +223,82 @@ pub fn local_import_names<'t>(scope: Node<'t>, source: &'t str) -> Names<'t> {
     }
     names
 }
+
+/// Names rebound by assignment at module scope. Function and class bodies are skipped.
+pub fn module_bound_names<'t>(root: Node<'t>, source: &'t str) -> Names<'t> {
+    rebound_names(root, source, ComprehensionTargets::Include)
+}
+
+/// Locals visible to `caller` from enclosing Python functions, excluding names the
+/// nested scope itself claims. Matches `python_enclosing_locals` in the upstream extractor.
+pub fn enclosing_locals<'t>(
+    caller: &str,
+    source: &'t str,
+    function_node: impl Fn(&str) -> Option<Node<'t>>,
+    scope_parents: &std::collections::HashMap<String, String>,
+    lexical: &std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+) -> HashSet<String> {
+    let mut bound = HashSet::new();
+    let mut claimed = scope_claims(caller, source, &function_node, lexical);
+    let mut seen = HashSet::from([caller.to_owned()]);
+    let mut scope = scope_parents.get(caller).cloned();
+    while let Some(current) = scope {
+        if !seen.insert(current.clone()) {
+            break;
+        }
+        let visible = visible_locals(&current, source, &function_node);
+        bound.extend(
+            visible
+                .iter()
+                .filter(|name| !claimed.contains(*name))
+                .cloned(),
+        );
+        claimed.extend(visible);
+        claimed.extend(scope_claims(&current, source, &function_node, lexical));
+        scope = scope_parents.get(&current).cloned();
+    }
+    bound
+}
+
+fn visible_locals<'t>(
+    scope: &str,
+    source: &'t str,
+    function_node: impl Fn(&str) -> Option<Node<'t>>,
+) -> HashSet<String> {
+    let Some(function) = function_node(scope) else {
+        return HashSet::new();
+    };
+    let mut names: HashSet<String> = local_names(function, source, ComprehensionTargets::Exclude)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    for name in global_names(function, source) {
+        names.remove(name);
+    }
+    names
+}
+
+fn scope_claims<'t>(
+    scope: &str,
+    source: &'t str,
+    function_node: impl Fn(&str) -> Option<Node<'t>>,
+    lexical: &std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+) -> HashSet<String> {
+    let mut names = HashSet::new();
+    if let Some(children) = lexical.get(scope) {
+        names.extend(children.keys().cloned());
+    }
+    if let Some(function) = function_node(scope) {
+        names.extend(
+            local_import_names(function, source)
+                .into_iter()
+                .map(str::to_owned),
+        );
+        names.extend(
+            global_names(function, source)
+                .into_iter()
+                .map(str::to_owned),
+        );
+    }
+    names
+}
