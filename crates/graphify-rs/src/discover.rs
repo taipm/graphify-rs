@@ -4,12 +4,13 @@ use std::path::Path;
 
 use ignore::{DirEntry, WalkBuilder};
 
-const SKIPPED_DIRS: [&str; 4] = [".git", "target", "node_modules", "graphify-out"];
+const SKIPPED_DIRS: [&str; 5] = [".git", "target", "node_modules", "graphify-out", "build"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     Rust,
     Python,
+    Blood,
 }
 
 impl Language {
@@ -18,6 +19,7 @@ impl Language {
         match extension.as_str() {
             "rs" => Some(Self::Rust),
             "py" | "pyi" => Some(Self::Python),
+            "blood" => Some(Self::Blood),
             _ => None,
         }
     }

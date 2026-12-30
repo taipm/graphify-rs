@@ -1,0 +1,15 @@
+[package]
+name = "tree-sitter-blood"
+version = "0.1.4"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+description = "Blood grammar for tree-sitter (Graphify Labs fork of anomalyco/blood)"
+publish = false
+build = "build.rs"
+
+[dependencies]
+tree-sitter-language = "0.1.9"
+
+[build-dependencies]
+cc = "1"

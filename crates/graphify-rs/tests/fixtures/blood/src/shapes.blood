@@ -1,0 +1,34 @@
+namespace demo
+
+pub struct Point {
+    x: i64,
+    y: i64,
+}
+
+pub enum Shape {
+    Dot,
+    Pair { a: Point, b: Point },
+}
+
+pub trait Area {
+    fn area(self) -> i64;
+}
+
+impl Area for Point {
+    fn area(self) -> i64 {
+        self.x
+    }
+}
+
+fn origin() -> Point {
+    Point { x: 0, y: 0 }
+}
+
+pub fn run() -> i64 {
+    let p = origin()
+    Point.area(p)
+}
+
+test "origin is zero" {
+    origin()
+}

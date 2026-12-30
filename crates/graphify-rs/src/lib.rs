@@ -1,3 +1,4 @@
+pub mod blood;
 pub mod build;
 mod builtins;
 pub mod discover;
