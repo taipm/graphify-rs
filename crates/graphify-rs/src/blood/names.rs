@@ -1,6 +1,6 @@
 // Ported from graphify/extractors/blood.py:56-79 and graphify/extractors/blood.py:245-252
 
-const KEYWORDS: [&str; 56] = [
+const KEYWORDS: [&str; 57] = [
     "if",
     "else",
     "while",
@@ -50,6 +50,7 @@ const KEYWORDS: [&str; 56] = [
     "extern",
     "export",
     "async",
+    "unsafe",
     "await",
     "yield",
     "throw",
@@ -60,7 +61,7 @@ const KEYWORDS: [&str; 56] = [
 ];
 
 pub fn is_keyword(name: &str) -> bool {
-    KEYWORDS.contains(&name) || name == concat!("un", "safe")
+    KEYWORDS.contains(&name)
 }
 
 pub fn unraw(text: &str) -> String {

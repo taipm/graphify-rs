@@ -25,9 +25,9 @@ pub fn resolve(corpus: &FileExtraction, crates: &Crates) -> Vec<Edge> {
             },
         };
         let owners = types.owners(qualifier, &raw_call.source_file);
-        let owners = owners.iter().map(|node| node.id.as_str());
+        let owners = owners.iter().map(|node| node.id.as_ref());
         if let Some(target) = sole_method(&types.methods, owners, &raw_call.callee)
-            && target != raw_call.caller_nid
+            && target != raw_call.caller_nid.as_ref()
             && called.insert((&raw_call.caller_nid, target))
         {
             resolved.push(call_edge(raw_call, target, Confidence::Extracted));
@@ -40,10 +40,10 @@ pub fn resolve(corpus: &FileExtraction, crates: &Crates) -> Vec<Edge> {
     }
     for raw_call in &corpus.raw_calls {
         let callees = called_by
-            .get(raw_call.caller_nid.as_str())
+            .get(raw_call.caller_nid.as_ref())
             .map(Vec::as_slice);
         if let Some(target) = types.chained_method(raw_call, callees.unwrap_or_default())
-            && target != raw_call.caller_nid
+            && target != raw_call.caller_nid.as_ref()
             && called.insert((&raw_call.caller_nid, target))
         {
             resolved.push(call_edge(raw_call, target, Confidence::Inferred));
@@ -69,12 +69,12 @@ impl<'c> TypeIndex<'c> {
         let mut labelled: HashMap<TypeKey, Vec<&Node>> = HashMap::new();
         let mut file_ids = HashMap::new();
         for node in &corpus.nodes {
-            let file = node.source_file.as_str();
+            let file = node.source_file.as_ref();
             if file.ends_with(".rs") {
-                let key = (crates.root(file), node.label.as_str());
+                let key = (crates.root(file), node.label.as_ref());
                 labelled.entry(key).or_default().push(node);
-                if node.label == file_name(file) {
-                    file_ids.insert(file, node.id.as_str());
+                if node.label.as_ref() == file_name(file) {
+                    file_ids.insert(file, node.id.as_ref());
                 }
             }
         }
@@ -82,7 +82,7 @@ impl<'c> TypeIndex<'c> {
             nodes: corpus
                 .nodes
                 .iter()
-                .map(|node| (node.id.as_str(), node))
+                .map(|node| (node.id.as_ref(), node))
                 .collect(),
             labelled,
             contained: edge_targets(corpus, "contains"),
@@ -91,8 +91,8 @@ impl<'c> TypeIndex<'c> {
             imports: corpus
                 .edges
                 .iter()
-                .filter(|edge| edge.relation == "imports_from")
-                .map(|edge| (edge.source.as_str(), edge.target.as_str()))
+                .filter(|edge| edge.relation.as_ref() == "imports_from")
+                .map(|edge| (edge.source.as_ref(), edge.target.as_ref()))
                 .collect(),
             crates,
         }
@@ -109,7 +109,7 @@ impl<'c> TypeIndex<'c> {
         named
             .iter()
             .copied()
-            .filter(|node| self.contained.contains(node.id.as_str()))
+            .filter(|node| self.contained.contains(node.id.as_ref()))
             .collect()
     }
 
@@ -142,7 +142,7 @@ impl<'c> TypeIndex<'c> {
     }
 
     fn is_visible(&self, declaration: &Node, caller_file: &str) -> bool {
-        let file = declaration.source_file.as_str();
+        let file = declaration.source_file.as_ref();
         let imported = |target: &str| {
             self.file_ids
                 .get(caller_file)
@@ -157,10 +157,10 @@ impl<'c> TypeIndex<'c> {
         let Some(RustReceiver::Factory { callee, qualifier }) = &raw_call.rust_receiver else {
             return None;
         };
-        let file = raw_call.source_file.as_str();
+        let file = raw_call.source_file.as_ref();
         let factory = if let Some(qualifier) = qualifier {
             let owners = self.owners(qualifier, file);
-            let owners = owners.iter().map(|node| node.id.as_str());
+            let owners = owners.iter().map(|node| node.id.as_ref());
             sole_method(&self.methods, owners, callee)?
         } else {
             let named: BTreeSet<&str> = callees
@@ -185,7 +185,7 @@ impl<'c> TypeIndex<'c> {
             }
             _ => return None,
         };
-        let owners = owners.iter().map(|node| node.id.as_str());
+        let owners = owners.iter().map(|node| node.id.as_ref());
         sole_method(&self.methods, owners, &raw_call.callee)
     }
 }
@@ -194,6 +194,6 @@ fn in_file<'c>(nodes: &[&'c Node], file: &str) -> Vec<&'c Node> {
     nodes
         .iter()
         .copied()
-        .filter(|node| node.source_file == file)
+        .filter(|node| node.source_file.as_ref() == file)
         .collect()
 }

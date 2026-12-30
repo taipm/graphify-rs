@@ -8,45 +8,49 @@ pub fn resolve(corpus: &mut FileExtraction) {
     let nodes: HashMap<&str, &crate::schema::Node> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.as_str(), node))
+        .map(|node| (node.id.as_ref(), node))
         .collect();
     let mut methods: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
-    for edge in corpus.edges.iter().filter(|edge| edge.relation == "method") {
-        let Some(method) = nodes.get(edge.target.as_str()) else {
+    for edge in corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation.as_ref() == "method")
+    {
+        let Some(method) = nodes.get(edge.target.as_ref()) else {
             continue;
         };
         if !declared(method) || constructor(method) {
             continue;
         }
-        let name = method_label(&method.label);
+        let name = method_label(method.label.as_ref());
         if name.is_empty() {
             continue;
         }
         methods
-            .entry(edge.source.clone())
+            .entry(edge.source.to_string())
             .or_default()
             .entry(name)
             .or_default()
-            .insert(method.id.clone());
+            .insert(method.id.to_string());
     }
     let mut implementers: HashMap<String, HashSet<String>> = HashMap::new();
     for edge in corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "implements")
+        .filter(|edge| edge.relation.as_ref() == "implements")
     {
         if edge.source_file.ends_with(".swift") {
             implementers
-                .entry(edge.target.clone())
+                .entry(edge.target.to_string())
                 .or_default()
-                .insert(edge.source.clone());
+                .insert(edge.source.to_string());
         }
     }
     let mut existing: HashSet<(String, String)> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "dispatches_to")
-        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .filter(|edge| edge.relation.as_ref() == "dispatches_to")
+        .map(|edge| (edge.source.to_string(), edge.target.to_string()))
         .collect();
     let mut edges = Vec::new();
     for (protocol, impls) in implementers {
@@ -95,9 +99,9 @@ pub fn resolve(corpus: &mut FileExtraction) {
                     continue;
                 }
                 edges.push(Edge {
-                    source: source.clone(),
-                    target: target.clone(),
-                    relation: "dispatches_to".to_owned(),
+                    source: source.as_str().into(),
+                    target: target.as_str().into(),
+                    relation: "dispatches_to".into(),
                     context: Some("call".to_owned()),
                     confidence: Confidence::Inferred,
                     confidence_score: Some(score),

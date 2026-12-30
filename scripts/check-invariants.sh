@@ -33,6 +33,7 @@ find crates -name '*.rs' -type f ! -path 'crates/*/tests/*' -exec awk '
     {
         line = " " $0 " "
         sub(/[ \t]\/\/.*/, " ", line)
+        gsub(/"([^"\\]|\\.)*"/, "\"\"", line)
         if (line ~ /[^A-Za-z0-9_]unsafe[^A-Za-z0-9_]/ ||
             line ~ /\.unwrap\(\)/ ||
             line ~ /[^A-Za-z0-9_]expect\(/ ||
@@ -44,6 +45,33 @@ find crates -name '*.rs' -type f ! -path 'crates/*/tests/*' -exec awk '
     }
     END { exit bad }
 ' {} + || status=1
+
+# tree-sitter-blood is the grammar FFI crate. Its LANGUAGE binding must call
+# LanguageFn::from_raw, which is unsafe; that one file is the allowlisted exception.
+ffi="tree-sitter-blood/src/lib.rs"
+if [ -f "$ffi" ]; then
+    awk '
+        {
+            line = " " $0 " "
+            sub(/[ \t]\/\/.*/, " ", line)
+            gsub(/"([^"\\]|\\.)*"/, "\"\"", line)
+            if (line ~ /\.unwrap\(\)/ ||
+                line ~ /[^A-Za-z0-9_]expect\(/ ||
+                line ~ /[^A-Za-z0-9_](panic|todo)!/ ||
+                line ~ /#!?\[.*allow\(/) {
+                print FILENAME ":" FNR ": " $0
+                bad = 1
+            }
+            if (line ~ /[^A-Za-z0-9_]unsafe[^A-Za-z0-9_]/ &&
+                $0 !~ /unsafe extern "C"/ &&
+                $0 !~ /unsafe \{ LanguageFn::from_raw/) {
+                print FILENAME ":" FNR ": " $0
+                bad = 1
+            }
+        }
+        END { exit bad }
+    ' "$ffi" || status=1
+fi
 
 if [ "$status" -ne 0 ]; then
     echo "invariants: failed" >&2

@@ -45,19 +45,19 @@ pub fn collapse(corpus: &mut FileExtraction) {
     let spoken: std::collections::HashSet<(String, String)> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation != "contains")
+        .filter(|edge| edge.relation.as_ref() != "contains")
         .map(pair)
         .collect();
     let functions: std::collections::HashSet<&str> = corpus
         .nodes
         .iter()
         .filter(|node| node.label.ends_with("()"))
-        .map(|node| node.id.as_str())
+        .map(|node| node.id.as_ref())
         .collect();
     corpus.edges.retain(|edge| {
-        !(edge.relation == "contains"
+        !(edge.relation.as_ref() == "contains"
             && python_edge(edge)
-            && functions.contains(edge.source.as_str())
+            && functions.contains(edge.source.as_ref())
             && spoken.contains(&pair(edge)))
     });
 }
@@ -68,26 +68,26 @@ fn python_edge(edge: &Edge) -> bool {
 
 fn pair(edge: &Edge) -> (String, String) {
     if edge.source <= edge.target {
-        (edge.source.clone(), edge.target.clone())
+        (edge.source.to_string(), edge.target.to_string())
     } else {
-        (edge.target.clone(), edge.source.clone())
+        (edge.target.to_string(), edge.source.to_string())
     }
 }
 
 fn wins(incoming: &Edge, existing: &Edge) -> bool {
     let reverse = incoming.source == existing.target && incoming.target == existing.source;
     if reverse
-        && STRUCTURAL.contains(&existing.relation.as_str())
-        && USAGE.contains(&incoming.relation.as_str())
+        && STRUCTURAL.contains(&existing.relation.as_ref())
+        && USAGE.contains(&incoming.relation.as_ref())
     {
         return false;
     }
-    if GENERIC.contains(&incoming.relation.as_str())
-        && !GENERIC.contains(&existing.relation.as_str())
+    if GENERIC.contains(&incoming.relation.as_ref())
+        && !GENERIC.contains(&existing.relation.as_ref())
     {
         return false;
     }
-    if incoming.relation == "imports" && existing.relation == "calls" {
+    if incoming.relation.as_ref() == "imports" && existing.relation.as_ref() == "calls" {
         return false;
     }
     if incoming.relation == existing.relation {
@@ -96,7 +96,7 @@ fn wins(incoming: &Edge, existing: &Edge) -> bool {
         }
         return true;
     }
-    incoming.relation.as_str() > existing.relation.as_str()
+    incoming.relation.as_ref() > existing.relation.as_ref()
 }
 
 fn rank(confidence: Confidence) -> u8 {

@@ -3,6 +3,7 @@
 mod associated;
 mod blood_collapse;
 mod blood_dispatch;
+mod blood_ids;
 mod calls;
 mod collisions;
 mod crates;
@@ -31,6 +32,12 @@ use crate::schema::{FileExtraction, Origin, RustUseKind};
 
 pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction {
     let mut corpus = FileExtraction::default();
+    let node_cap = extractions.iter().map(|item| item.nodes.len()).sum();
+    let edge_cap = extractions.iter().map(|item| item.edges.len()).sum();
+    let call_cap = extractions.iter().map(|item| item.raw_calls.len()).sum();
+    corpus.nodes.reserve_exact(node_cap);
+    corpus.edges.reserve_exact(edge_cap);
+    corpus.raw_calls.reserve_exact(call_cap);
     for extraction in extractions {
         let path = extraction
             .nodes
@@ -64,8 +71,10 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
             .extend(extraction.python_unresolved);
         corpus.python_uses.extend(extraction.python_uses);
     }
+    corpus.intern_strings();
     let crates = Crates::new(root, &corpus.nodes);
 
+    blood_ids::remap_file_ids(&mut corpus);
     collisions::disambiguate(&mut corpus);
     let stubs = stubs::collect(&corpus);
     modules::bind_imports(&mut corpus, &crates);
@@ -85,6 +94,7 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     swift_dispatch::resolve(&mut corpus);
 
     finish(&mut corpus);
+    corpus.intern_strings();
     corpus
 }
 
@@ -101,11 +111,11 @@ fn finish(corpus: &mut FileExtraction) {
         .nodes
         .iter()
         .filter(|node| !node.source_file.is_empty())
-        .map(|node| node.id.as_str())
+        .map(|node| node.id.as_ref())
         .collect();
     for edge in &mut corpus.edges {
         edge.origin = Some(Origin::Ast);
-        if declared.contains(edge.target.as_str()) {
+        if declared.contains(edge.target.as_ref()) {
             edge.rust_use_path = None;
         }
     }

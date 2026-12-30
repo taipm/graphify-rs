@@ -24,7 +24,7 @@ fn nearest<'c>(candidates: &[&'c Node], caller_file: &str) -> Option<&'c Node> {
     let depth = |node: &Node| shared_depth(&node.source_file, caller_file);
     let deepest = candidates.iter().map(|node| depth(node)).max()?;
     let tiers: [&dyn Fn(&Node) -> bool; 3] = [
-        &|node| node.source_file == caller_file,
+        &|node| node.source_file.as_ref() == caller_file,
         &|node| parent(&node.source_file) == directory,
         &|node| depth(node) == deepest,
     ];

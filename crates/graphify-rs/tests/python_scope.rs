@@ -30,8 +30,10 @@ def scope():
     let calls: Vec<_> = graph
         .links
         .iter()
-        .filter(|edge| edge.relation == "calls" && edge.source == "cache_scope_item")
-        .map(|edge| edge.target.as_str())
+        .filter(|edge| {
+            edge.relation.as_ref() == "calls" && edge.source.as_ref() == "cache_scope_item"
+        })
+        .map(|edge| edge.target.as_ref())
         .collect();
     assert!(
         calls.contains(&"cache_matcher_normalize_value"),
@@ -65,9 +67,9 @@ def walk(add_edge):
     let graph = extract_graph(&root, &discovery.files).graph;
     assert!(
         !graph.links.iter().any(|edge| {
-            edge.relation == "calls"
-                && edge.source == "engine_walk"
-                && edge.target == "engine_extract_add_edge"
+            edge.relation.as_ref() == "calls"
+                && edge.source.as_ref() == "engine_walk"
+                && edge.target.as_ref() == "engine_extract_add_edge"
         }),
         "{:?}",
         graph.links
@@ -100,18 +102,18 @@ def register(server):
     let graph = extract_graph(&root, &discovery.files).graph;
     assert!(
         graph.links.iter().any(|edge| {
-            edge.relation == "indirect_call"
-                && edge.source == "watch_same_graph"
-                && edge.target == "watch_same_graph_encode"
+            edge.relation.as_ref() == "indirect_call"
+                && edge.source.as_ref() == "watch_same_graph"
+                && edge.target.as_ref() == "watch_same_graph_encode"
         }),
         "{:?}",
         graph.links
     );
     assert!(
         graph.links.iter().any(|edge| {
-            edge.relation == "indirect_call"
-                && edge.source == "watch_register"
-                && edge.target == "watch_register_list_tools"
+            edge.relation.as_ref() == "indirect_call"
+                && edge.source.as_ref() == "watch_register"
+                && edge.target.as_ref() == "watch_register_list_tools"
         }),
         "{:?}",
         graph.links

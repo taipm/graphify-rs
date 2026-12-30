@@ -318,25 +318,24 @@ pub fn declare_import(extractor: &mut Extractor<'_>, node: Node<'_>) {
     let id = crate::ids::make_id(&[name]);
     let line = node_line(node);
     extractor.insert(crate::schema::Node {
-        id: id.clone(),
-        label: name.to_owned(),
-        source_file: extractor.path.to_owned(),
+        id: id.as_str().into(),
+        label: name.into(),
+        source_file: extractor.path.into(),
         source_location: Some(format!("L{line}")),
         node_type: Some("module".to_owned()),
         ..crate::schema::Node::default()
     });
     let file_id = extractor.file_id.clone();
-    extractor.add_edge(&file_id, &id, "imports", line, Some("import"));
+    extractor.add_edge(&file_id, id.as_str(), "imports", line, Some("import"));
 }
 
 fn extractor_has_foreign_node(extractor: &Extractor<'_>, id: &str, member: bool) -> bool {
     if !member {
         return false;
     }
-    extractor
-        .nodes
-        .iter()
-        .any(|node| node.id == id && !node.label.starts_with('.') && !node.label.ends_with("()"))
+    extractor.nodes.iter().any(|node| {
+        node.id.as_ref() == id && !node.label.starts_with('.') && !node.label.ends_with("()")
+    })
 }
 
 fn function_name<'t>(node: Node<'t>, source: &'t str) -> Option<&'t str> {

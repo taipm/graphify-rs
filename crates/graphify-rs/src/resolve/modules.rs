@@ -1,6 +1,7 @@
 // Ported from graphify/extract.py:5530-5777
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::resolve::crates::Crates;
 use crate::resolve::paths::{file_name, join, parent, rust_stem};
@@ -12,7 +13,7 @@ pub fn bind_imports(corpus: &mut FileExtraction, crates: &Crates) {
         if let Some(path) = &edge.rust_use_path
             && let Some(id) = tree.imported_module(path, &edge.source_file)
         {
-            id.clone_into(&mut edge.target);
+            edge.target = Arc::from(id);
         }
     }
 }
@@ -40,11 +41,14 @@ impl<'c> ModuleTree<'c> {
             .iter()
             .filter(|node| node.source_file.ends_with(".rs"))
         {
-            let file = node.source_file.as_str();
+            let file = node.source_file.as_ref();
             *node_counts.entry(file).or_default() += 1;
-            if node.label == file_name(file) {
-                file_ids.insert(file, node.id.as_str());
-                if let Some(package) = crates.package(file).filter(|_| node.label == "lib.rs") {
+            if node.label.as_ref() == file_name(file) {
+                file_ids.insert(file, node.id.as_ref());
+                if let Some(package) = crates
+                    .package(file)
+                    .filter(|_| node.label.as_ref() == "lib.rs")
+                {
                     libraries.entry(package).or_default().push(file);
                 }
             }

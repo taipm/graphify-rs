@@ -10,6 +10,7 @@ use crate::python::modules::{
 };
 use crate::schema::{Edge, PythonImport};
 use crate::syntax::{field_text, fields, line, text};
+use std::sync::Arc;
 
 pub fn extract(
     node: Node,
@@ -244,11 +245,11 @@ fn import_edge(
     type_only: bool,
 ) -> Edge {
     Edge {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        relation: relation.to_owned(),
+        source: Arc::from(source.to_owned()),
+        target: Arc::from(target.to_owned()),
+        relation: Arc::from(relation.to_owned()),
         context: Some("import".to_owned()),
-        source_file: path.to_owned(),
+        source_file: Arc::from(path.to_owned()),
         source_location: Some(format!("L{line}")),
         weight: Some(1.0),
         type_only,

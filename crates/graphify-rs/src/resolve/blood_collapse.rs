@@ -20,7 +20,7 @@ pub fn collapse(corpus: &mut FileExtraction) {
         .nodes
         .iter()
         .filter(|node| node.source_file.ends_with(".blood"))
-        .map(|node| node.id.clone())
+        .map(|node| node.id.to_string())
         .collect();
     if blood.is_empty() {
         return;
@@ -37,13 +37,14 @@ pub fn collapse(corpus: &mut FileExtraction) {
     for edge in edges {
         if edge.source == edge.target
             && matches!(
-                edge.relation.as_str(),
+                edge.relation.as_ref(),
                 "imports" | "imports_from" | "re_exports"
             )
         {
             continue;
         }
-        let blood_pair = blood.contains(&edge.source) || blood.contains(&edge.target);
+        let blood_pair =
+            blood.contains(edge.source.as_ref()) || blood.contains(edge.target.as_ref());
         if !blood_pair {
             kept.push(edge);
             continue;
@@ -70,21 +71,25 @@ fn undirected(source: &str, target: &str) -> (String, String) {
 fn merge(existing: &mut Edge, incoming: Edge) {
     let reverse = existing.source == incoming.target && existing.target == incoming.source;
     if reverse && existing.relation == incoming.relation {
-        fold_into(existing, &incoming);
+        if matches!(incoming.relation.as_ref(), "calls" | "indirect_call") {
+            stamp_reverse_call(existing, &incoming);
+        } else {
+            fold_into(existing, &incoming);
+        }
         return;
     }
     if reverse
-        && STRUCTURAL.contains(&existing.relation.as_str())
-        && USAGE.contains(&incoming.relation.as_str())
+        && STRUCTURAL.contains(&existing.relation.as_ref())
+        && USAGE.contains(&incoming.relation.as_ref())
     {
         return;
     }
-    if GENERIC.contains(&incoming.relation.as_str())
-        && !GENERIC.contains(&existing.relation.as_str())
+    if GENERIC.contains(&incoming.relation.as_ref())
+        && !GENERIC.contains(&existing.relation.as_ref())
     {
         return;
     }
-    if incoming.relation == "imports" && existing.relation == "calls" {
+    if incoming.relation.as_ref() == "imports" && existing.relation.as_ref() == "calls" {
         return;
     }
     if existing.relation == incoming.relation && keep_existing(existing, &incoming) {
@@ -128,11 +133,38 @@ fn fold_into(winner: &mut Edge, loser: &Edge) {
     );
 }
 
+fn stamp_reverse_call(existing: &mut Edge, incoming: &Edge) {
+    let site = crate::schema::ReverseSite {
+        source_file: incoming.source_file.clone().to_string(),
+        source_location: incoming.source_location.clone(),
+    };
+    match &mut existing.reverse_call {
+        Some(stamp) => {
+            let known = (stamp.source_file == site.source_file
+                && stamp.source_location == site.source_location)
+                || stamp.also_seen.iter().any(|seen| {
+                    seen.source_file == site.source_file
+                        && seen.source_location == site.source_location
+                });
+            if !known {
+                stamp.also_seen.push(site);
+            }
+        }
+        None => {
+            existing.reverse_call = Some(crate::schema::ReverseCall {
+                source_file: site.source_file,
+                source_location: site.source_location,
+                also_seen: Vec::new(),
+            });
+        }
+    }
+}
+
 fn evidence(edge: &Edge) -> Evidence {
     Evidence {
         confidence: edge.confidence,
         confidence_score: edge.confidence_score,
-        source_file: edge.source_file.clone(),
+        source_file: edge.source_file.clone().to_string(),
         source_location: edge.source_location.clone(),
     }
 }

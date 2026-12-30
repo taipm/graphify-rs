@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::schema::{Confidence, Edge, FileExtraction};
+use std::sync::Arc;
 
 pub fn resolve(corpus: &mut FileExtraction) {
     let mut label_of = HashMap::new();
@@ -21,15 +22,15 @@ pub fn resolve(corpus: &mut FileExtraction) {
             free_fns
                 .entry(node.label[..node.label.len() - 2].to_owned())
                 .or_default()
-                .insert(node.id.clone());
+                .insert(node.id.to_string());
         } else if !node.label.is_empty()
             && !node.label.contains('(')
             && !node.label.starts_with('.')
         {
             bare_named
-                .entry(node.label.clone())
+                .entry(node.label.to_string())
                 .or_default()
-                .insert(node.id.clone());
+                .insert(node.id.to_string());
         }
     }
     if is_blood.is_empty() {
@@ -39,17 +40,20 @@ pub fn resolve(corpus: &mut FileExtraction) {
     let mut methods_of: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
     let mut container_of = HashMap::new();
     for edge in &corpus.edges {
-        if edge.relation == "method" && is_blood.contains(&edge.source) {
-            let label = label_of.get(&edge.target).map(String::as_str).unwrap_or("");
+        if edge.relation.as_ref() == "method" && is_blood.contains(edge.source.as_ref()) {
+            let label = label_of
+                .get(edge.target.as_ref())
+                .map(|label| label.as_ref())
+                .unwrap_or("");
             if label.starts_with('.') && label.ends_with("()") {
                 methods_of
-                    .entry(edge.source.clone())
+                    .entry(edge.source.to_string())
                     .or_default()
                     .entry(label[1..label.len() - 2].to_owned())
                     .or_default()
-                    .insert(edge.target.clone());
+                    .insert(edge.target.to_string());
             }
-        } else if edge.relation == "contains" && is_blood.contains(&edge.target) {
+        } else if edge.relation.as_ref() == "contains" && is_blood.contains(edge.target.as_ref()) {
             container_of.insert(edge.target.clone(), edge.source.clone());
         }
     }
@@ -57,8 +61,10 @@ pub fn resolve(corpus: &mut FileExtraction) {
     let mut existing: HashSet<(String, String)> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "calls" || edge.relation == "indirect_call")
-        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .filter(|edge| {
+            edge.relation.as_ref() == "calls" || edge.relation.as_ref() == "indirect_call"
+        })
+        .map(|edge| (edge.source.to_string(), edge.target.to_string()))
         .collect();
 
     let mut added = Vec::new();
@@ -79,41 +85,43 @@ pub fn resolve(corpus: &mut FileExtraction) {
             let mut cands = HashSet::new();
             if let Some(types) = bare_named.get(receiver_last) {
                 for type_nid in types {
-                    if let Some(methods) = methods_of.get(type_nid).and_then(|m| m.get(&raw.callee))
+                    if let Some(methods) = methods_of
+                        .get(type_nid)
+                        .and_then(|m| m.get(raw.callee.as_ref()))
                     {
                         cands.extend(methods.iter().cloned());
                     }
                 }
             }
-            target = choose(&cands, &raw.caller_nid, &file_of);
+            target = choose(&cands, raw.caller_nid.as_ref(), &file_of);
         }
         if target.is_none() {
             let namespace = segs[..segs.len() - 1].join(".");
             let cands: HashSet<String> = free_fns
-                .get(&raw.callee)
+                .get(raw.callee.as_ref())
                 .into_iter()
                 .flatten()
                 .filter(|nid| {
                     container_of
-                        .get(*nid)
-                        .and_then(|container| label_of.get(container))
-                        .is_some_and(|label| label == &namespace)
+                        .get(nid.as_str())
+                        .and_then(|container| label_of.get(container.as_ref()))
+                        .is_some_and(|label| label.as_ref() == namespace)
                 })
                 .cloned()
                 .collect();
-            target = choose(&cands, &raw.caller_nid, &file_of);
+            target = choose(&cands, raw.caller_nid.as_ref(), &file_of);
         }
         let Some(target) = target else {
             continue;
         };
-        let pair = (raw.caller_nid.clone(), target);
+        let pair = (raw.caller_nid.to_string(), target);
         if !existing.insert(pair.clone()) {
             continue;
         }
         added.push(Edge {
-            source: pair.0,
-            target: pair.1,
-            relation: "calls".to_owned(),
+            source: Arc::from(pair.0),
+            target: Arc::from(pair.1),
+            relation: Arc::from("calls".to_owned()),
             confidence: Confidence::Inferred,
             context: Some("call".to_owned()),
             source_file: raw.source_file.clone(),
@@ -128,9 +136,9 @@ pub fn resolve(corpus: &mut FileExtraction) {
 fn choose(
     cands: &HashSet<String>,
     caller: &str,
-    file_of: &HashMap<String, String>,
+    file_of: &HashMap<Arc<str>, Arc<str>>,
 ) -> Option<String> {
-    let cands: HashSet<&String> = cands.iter().filter(|id| *id != caller).collect();
+    let cands: HashSet<&String> = cands.iter().filter(|id| id.as_str() != caller).collect();
     if cands.len() == 1 {
         return cands.into_iter().next().cloned();
     }
@@ -138,7 +146,7 @@ fn choose(
         let same: HashSet<&String> = cands
             .iter()
             .copied()
-            .filter(|id| file_of.get(*id) == file_of.get(caller))
+            .filter(|id| file_of.get(id.as_str()) == file_of.get(caller))
             .collect();
         if same.len() == 1 {
             return same.into_iter().next().cloned();

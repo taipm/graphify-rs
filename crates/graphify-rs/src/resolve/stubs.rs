@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::discover::Language;
 use crate::resolve::crates::Crates;
@@ -19,28 +20,28 @@ pub fn rewire(corpus: &mut FileExtraction, stubs: &[Stub], crates: &Crates, root
     let labels: HashMap<&str, &str> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.as_str(), node.label.as_str()))
+        .map(|node| (node.id.as_ref(), node.label.as_ref()))
         .collect();
     let files: HashMap<&str, &str> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.as_str(), node.source_file.as_str()))
+        .map(|node| (node.id.as_ref(), node.source_file.as_ref()))
         .collect();
     for edge in &mut corpus.edges {
         let spoken = language(&edge.source_file);
         if let Some(definition) = answers
-            .get(&edge.source)
+            .get(edge.source.as_ref())
             .and_then(|answer| answer.any_file.as_ref())
             .filter(|definition| definition.is_reachable_from(spoken))
         {
-            edge.source.clone_from(&definition.id);
+            edge.source = Arc::from(definition.id.as_str());
         }
-        let Some(answer) = answers.get(&edge.target) else {
+        let Some(answer) = answers.get(edge.target.as_ref()) else {
             continue;
         };
         let definition = answer
             .by_file
-            .get(&edge.source_file)
+            .get(edge.source_file.as_ref())
             .unwrap_or(&answer.any_file);
         if let Some(definition) = definition
             && definition.is_reachable_from(spoken)
@@ -56,7 +57,7 @@ pub fn rewire(corpus: &mut FileExtraction, stubs: &[Stub], crates: &Crates, root
             ) {
                 continue;
             }
-            edge.target.clone_from(&definition.id);
+            edge.target = Arc::from(definition.id.as_str());
             if answer.by_name_only {
                 edge.confidence = Confidence::Inferred;
             }
@@ -65,13 +66,13 @@ pub fn rewire(corpus: &mut FileExtraction, stubs: &[Stub], crates: &Crates, root
     let referenced: HashSet<&str> = corpus
         .edges
         .iter()
-        .flat_map(|edge| [edge.source.as_str(), edge.target.as_str()])
+        .flat_map(|edge| [edge.source.as_ref(), edge.target.as_ref()])
         .collect();
     corpus.nodes.retain(|node| {
         let replaced = answers
-            .get(&node.id)
+            .get(node.id.as_ref())
             .is_some_and(|answer| answer.any_file.is_some());
-        !replaced || referenced.contains(node.id.as_str())
+        !replaced || referenced.contains(node.id.as_ref())
     });
 }
 
@@ -115,7 +116,7 @@ fn answers(corpus: &FileExtraction, stubs: &[Stub], crates: &Crates) -> HashMap<
         .edges
         .iter()
         .filter(|edge| local_name(edge).is_some())
-        .map(|edge| edge.target.as_str())
+        .map(|edge| edge.target.as_ref())
         .collect();
 
     let mut answers: HashMap<String, Answer> = HashMap::new();
@@ -123,9 +124,9 @@ fn answers(corpus: &FileExtraction, stubs: &[Stub], crates: &Crates) -> HashMap<
         let usage = usages.get(stub.id.as_str());
         let definition = definitions
             .find(stub, usage)
-            .filter(|node| node.id != stub.id)
+            .filter(|node| node.id.as_ref() != stub.id)
             .map(|node| Definition {
-                id: node.id.clone(),
+                id: node.id.clone().to_string(),
                 language: language(&node.source_file),
             });
         let answer = answers.entry(stub.id.clone()).or_default();
@@ -163,7 +164,7 @@ fn blocked_annotation(
     root: &Path,
 ) -> bool {
     if unresolved.is_empty()
-        || edge.relation != "references"
+        || edge.relation.as_ref() != "references"
         || !matches!(
             edge.context.as_deref(),
             Some("parameter_type" | "return_type" | "generic_arg")
@@ -172,11 +173,11 @@ fn blocked_annotation(
     {
         return false;
     }
-    let Some(label) = labels.get(edge.target.as_str()) else {
+    let Some(label) = labels.get(edge.target.as_ref()) else {
         return false;
     };
     let Some(module) = unresolved
-        .get(&edge.source_file)
+        .get(edge.source_file.as_ref())
         .and_then(|bindings| bindings.get(*label))
     else {
         return false;
@@ -195,10 +196,12 @@ fn blocked_annotation(
 fn alias_files(root: &Path, corpus: &FileExtraction) -> HashMap<String, HashSet<String>> {
     let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
     for node in &corpus.nodes {
-        if !node.source_file.ends_with(".py") || node.label != file_label(&node.source_file) {
+        if !node.source_file.ends_with(".py")
+            || node.label.as_ref() != file_label(&node.source_file)
+        {
             continue;
         }
-        let path = root.join(&node.source_file);
+        let path = root.join(node.source_file.as_ref());
         let module_path = if path.file_name().and_then(|name| name.to_str()) == Some("__init__.py")
         {
             path.parent().unwrap_or(&path).to_path_buf()
@@ -250,8 +253,8 @@ pub fn collect(corpus: &FileExtraction) -> Vec<Stub> {
     let mut stubs: Vec<Stub> = sourceless
         .iter()
         .map(|node| Stub {
-            id: node.id.clone(),
-            label: node.label.clone(),
+            id: node.id.clone().to_string(),
+            label: node.label.clone().to_string(),
             origin: node.origin_file.clone().unwrap_or_default(),
             roots: node.rust_use_roots.clone(),
         })
@@ -260,7 +263,7 @@ pub fn collect(corpus: &FileExtraction) -> Vec<Stub> {
         .iter()
         .map(|node| {
             let origin = node.origin_file.as_deref().unwrap_or_default();
-            (node.id.as_str(), origin)
+            (node.id.as_ref(), origin)
         })
         .collect();
     let mut imported: HashMap<(&str, &str), usize> = HashMap::new();
@@ -268,14 +271,14 @@ pub fn collect(corpus: &FileExtraction) -> Vec<Stub> {
         let Some(label) = local_name(edge).filter(|name| is_identifier(name)) else {
             continue;
         };
-        let key = (edge.target.as_str(), edge.source_file.as_str());
+        let key = (edge.target.as_ref(), edge.source_file.as_ref());
         if present.contains(&key) {
             continue;
         }
         let stub = Stub {
-            id: edge.target.clone(),
+            id: edge.target.clone().to_string(),
             label: label.to_owned(),
-            origin: edge.source_file.clone(),
+            origin: edge.source_file.clone().to_string(),
             roots: BTreeSet::from(["crate".to_owned()]),
         };
         if let Some(earlier) = imported.get(&key).and_then(|index| stubs.get_mut(*index)) {
@@ -285,7 +288,7 @@ pub fn collect(corpus: &FileExtraction) -> Vec<Stub> {
             stubs.push(stub);
         }
     }
-    let defined: HashSet<&str> = defined.iter().map(|node| node.id.as_str()).collect();
+    let defined: HashSet<&str> = defined.iter().map(|node| node.id.as_ref()).collect();
     stubs.retain(|stub| !defined.contains(stub.id.as_str()) && !label_key(&stub.label).is_empty());
     stubs
 }
@@ -298,12 +301,12 @@ fn usages<'c>(stubs: &'c [Stub], edges: &[Edge]) -> HashMap<&'c str, Usage> {
     for edge in edges {
         let language = language(&edge.source_file);
         for endpoint in [&edge.source, &edge.target] {
-            if let Some(usage) = usages.get_mut(endpoint.as_str()) {
+            if let Some(usage) = usages.get_mut(endpoint.as_ref()) {
                 usage.languages.extend(language);
             }
         }
-        if SUPERTYPE_RELATIONS.contains(&edge.relation.as_str())
-            && let Some(usage) = usages.get_mut(edge.target.as_str())
+        if SUPERTYPE_RELATIONS.contains(&edge.relation.as_ref())
+            && let Some(usage) = usages.get_mut(edge.target.as_ref())
         {
             usage.as_supertype = true;
         }

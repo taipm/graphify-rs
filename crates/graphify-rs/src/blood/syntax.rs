@@ -23,6 +23,18 @@ pub fn ns_segments(node: Node, source: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn recovered_before_keyword(node: Node, keyword: &str, source: &str) -> bool {
+    for child in children(node) {
+        if child.is_error() || child.kind() == "ERROR" {
+            return true;
+        }
+        if !child.is_named() && text(child, source) == keyword {
+            return false;
+        }
+    }
+    false
+}
+
 pub fn kw_line(node: Node, keyword: &str, source: &str) -> usize {
     children(node)
         .into_iter()

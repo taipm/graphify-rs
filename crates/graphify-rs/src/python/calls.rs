@@ -11,6 +11,7 @@ use crate::python::shadow::Scopes;
 use crate::python::typing::{class_ref, local_types};
 use crate::schema::{Confidence, Edge, RawCall};
 use crate::syntax::{field_text, line, text};
+use std::sync::Arc;
 
 pub fn extract(file: &Extractor) -> (Vec<Edge>, Vec<RawCall>) {
     let mut walker = CallWalker::new(file);
@@ -91,9 +92,9 @@ impl<'e, 't> CallWalker<'e, 't> {
                     self.emit(caller, &target, line);
                 } else if !self.is_local(caller, written) {
                     let mut raw = RawCall {
-                        caller_nid: caller.to_owned(),
-                        callee: written.to_owned(),
-                        source_file: self.file.path.to_owned(),
+                        caller_nid: Arc::from(caller.to_owned()),
+                        callee: Arc::from(written.to_owned()),
+                        source_file: Arc::from(self.file.path.to_owned()),
                         source_location: Some(format!("L{line}")),
                         ..RawCall::default()
                     };
@@ -148,14 +149,14 @@ impl<'e, 't> CallWalker<'e, 't> {
                 let instance = receiver.and_then(|name| self.instances.class_of(node, name));
                 let receiver_type = receiver_type.or_else(|| instance.map(str::to_owned));
                 self.raw_calls.push(RawCall {
-                    caller_nid: caller.to_owned(),
-                    callee: callee.to_owned(),
+                    caller_nid: Arc::from(caller.to_owned()),
+                    callee: Arc::from(callee.to_owned()),
                     is_member_call: true,
                     receiver: receiver.map(str::to_owned),
                     receiver_type,
                     python_receiver_local: local,
                     python_receiver_shadowed: shadowed,
-                    source_file: self.file.path.to_owned(),
+                    source_file: Arc::from(self.file.path.to_owned()),
                     source_location: Some(format!("L{line}")),
                     ..RawCall::default()
                 });

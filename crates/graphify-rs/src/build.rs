@@ -5,6 +5,7 @@ use std::{iter, mem};
 
 use crate::ids::strip_diacritics_lower;
 use crate::schema::{Edge, Evidence, FileExtraction, FileType, GraphJson, Node};
+use std::sync::Arc;
 
 const IMPORT_RELATIONS: [&str; 3] = ["imports", "imports_from", "re_exports"];
 
@@ -47,7 +48,7 @@ fn disambiguate_file_labels(nodes: &mut [Node]) {
     let source_files: BTreeSet<String> = nodes
         .iter()
         .filter(|node| is_file_node(node))
-        .map(|node| node.source_file.clone())
+        .map(|node| node.source_file.to_string())
         .collect();
     let mut suffix_counts: HashMap<&str, usize> = HashMap::new();
     for suffix in source_files.iter().flat_map(|path| path_suffixes(path)) {
@@ -57,12 +58,13 @@ fn disambiguate_file_labels(nodes: &mut [Node]) {
         let unique = path_suffixes(&node.source_file)
             .find(|suffix| suffix_counts.get(suffix) == Some(&1))
             .unwrap_or(&node.source_file);
-        node.label = unique.to_owned();
+        node.label = Arc::from(unique.to_owned());
     }
 }
 
 fn is_file_node(node: &Node) -> bool {
-    !node.label.is_empty() && path_suffixes(&node.source_file).any(|suffix| suffix == node.label)
+    !node.label.is_empty()
+        && path_suffixes(&node.source_file).any(|suffix| suffix == node.label.as_ref())
 }
 
 fn path_suffixes(path: &str) -> impl Iterator<Item = &str> {
@@ -72,12 +74,12 @@ fn path_suffixes(path: &str) -> impl Iterator<Item = &str> {
 }
 
 fn mint_external_stubs(nodes: &mut Vec<Node>, links: &[Edge]) {
-    let declared: HashSet<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
+    let declared: HashSet<&str> = nodes.iter().map(|node| node.id.as_ref()).collect();
     let missing: BTreeSet<&str> = links
         .iter()
-        .filter(|link| IMPORT_RELATIONS.contains(&link.relation.as_str()))
-        .filter(|link| declared.contains(link.source.as_str()))
-        .map(|link| link.target.as_str())
+        .filter(|link| IMPORT_RELATIONS.contains(&link.relation.as_ref()))
+        .filter(|link| declared.contains(link.source.as_ref()))
+        .map(|link| link.target.as_ref())
         .filter(|target| !declared.contains(target))
         .collect();
     nodes.extend(missing.into_iter().map(external_stub));
@@ -86,8 +88,8 @@ fn mint_external_stubs(nodes: &mut Vec<Node>, links: &[Edge]) {
 
 fn external_stub(id: &str) -> Node {
     Node {
-        id: id.to_owned(),
-        label: id.to_owned(),
+        id: Arc::from(id.to_owned()),
+        label: Arc::from(id.to_owned()),
         file_type: FileType::Concept,
         node_type: Some("external".to_owned()),
         external: true,
@@ -96,9 +98,9 @@ fn external_stub(id: &str) -> Node {
 }
 
 fn drop_dangling_edges(nodes: &[Node], links: &mut Vec<Edge>) {
-    let declared: HashSet<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
+    let declared: HashSet<&str> = nodes.iter().map(|node| node.id.as_ref()).collect();
     links.retain(|link| {
-        declared.contains(link.source.as_str()) && declared.contains(link.target.as_str())
+        declared.contains(link.source.as_ref()) && declared.contains(link.target.as_ref())
     });
 }
 
@@ -147,7 +149,7 @@ fn evidence(edge: &Edge) -> Evidence {
     Evidence {
         confidence: edge.confidence,
         confidence_score: edge.confidence_score,
-        source_file: edge.source_file.clone(),
+        source_file: edge.source_file.clone().to_string(),
         source_location: edge.source_location.clone(),
     }
 }

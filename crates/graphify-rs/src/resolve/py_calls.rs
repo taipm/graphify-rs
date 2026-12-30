@@ -8,11 +8,15 @@ pub fn redirect_constructors(corpus: &mut FileExtraction) {
     let labels: HashMap<&str, &str> = corpus
         .nodes
         .iter()
-        .map(|node| (node.id.as_str(), node.label.as_str()))
+        .map(|node| (node.id.as_ref(), node.label.as_ref()))
         .collect();
     let mut ctor_of = HashMap::new();
-    for edge in corpus.edges.iter().filter(|edge| edge.relation == "method") {
-        if labels.get(edge.target.as_str()) == Some(&".__init__()") {
+    for edge in corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation.as_ref() == "method")
+    {
+        if labels.get(edge.target.as_ref()) == Some(&".__init__()") {
             ctor_of.insert(edge.source.clone(), edge.target.clone());
         }
     }
@@ -22,25 +26,25 @@ pub fn redirect_constructors(corpus: &mut FileExtraction) {
     let mut existing: HashSet<(String, String)> = corpus
         .edges
         .iter()
-        .filter(|edge| edge.relation == "calls")
-        .map(|edge| (edge.source.clone(), edge.target.clone()))
+        .filter(|edge| edge.relation.as_ref() == "calls")
+        .map(|edge| (edge.source.to_string(), edge.target.to_string()))
         .collect();
     let mut dropped = Vec::new();
     for (index, edge) in corpus.edges.iter_mut().enumerate() {
-        if edge.relation != "calls" {
+        if edge.relation.as_ref() != "calls" {
             continue;
         }
-        let Some(ctor) = ctor_of.get(&edge.target) else {
+        let Some(ctor) = ctor_of.get(edge.target.as_ref()) else {
             continue;
         };
         if ctor == &edge.source {
             continue;
         }
-        if existing.contains(&(edge.source.clone(), ctor.clone())) {
+        if existing.contains(&(edge.source.to_string(), ctor.to_string())) {
             dropped.push(index);
             continue;
         }
-        existing.insert((edge.source.clone(), ctor.clone()));
+        existing.insert((edge.source.to_string(), ctor.to_string()));
         edge.target.clone_from(ctor);
     }
     for index in dropped.into_iter().rev() {

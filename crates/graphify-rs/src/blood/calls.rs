@@ -6,6 +6,7 @@ use crate::blood::Extract;
 use crate::blood::names::{is_keyword, type_tokens};
 use crate::blood::syntax::{callee, iter_call_exprs};
 use crate::schema::RawCall;
+use std::sync::Arc;
 
 pub fn extract_calls(extract: &mut Extract<'_, '_>) {
     let bodies = extract.bodies.clone();
@@ -77,11 +78,11 @@ fn member_call(
         .filter(|parts| parts.len() >= 2)
         .map(|parts| parts.join("."));
     RawCall {
-        caller_nid: caller.to_owned(),
-        callee: callee.to_owned(),
+        caller_nid: Arc::from(caller.to_owned()),
+        callee: Arc::from(callee.to_owned()),
         is_member_call: true,
         receiver: path,
-        source_file: extract.path.to_owned(),
+        source_file: Arc::from(extract.path.to_owned()),
         source_location: Some(format!("L{line}")),
         ..RawCall::default()
     }
@@ -89,9 +90,9 @@ fn member_call(
 
 fn bare_call(extract: &Extract, caller: &str, callee: &str, line: usize) -> RawCall {
     RawCall {
-        caller_nid: caller.to_owned(),
-        callee: callee.to_owned(),
-        source_file: extract.path.to_owned(),
+        caller_nid: Arc::from(caller.to_owned()),
+        callee: Arc::from(callee.to_owned()),
+        source_file: Arc::from(extract.path.to_owned()),
         source_location: Some(format!("L{line}")),
         ..RawCall::default()
     }
