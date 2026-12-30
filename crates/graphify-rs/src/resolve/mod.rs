@@ -29,6 +29,7 @@ mod ts_collapse;
 mod ts_imports;
 mod ts_members;
 mod ts_parse;
+mod ts_reexport;
 mod typescript;
 
 use std::collections::HashSet;

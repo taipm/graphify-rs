@@ -21,6 +21,7 @@ pub fn bind(root: &Path, corpus: &mut FileExtraction) {
         bind_file(root, path, corpus, &symbols, &defaults);
     }
     crate::resolve::ts_bind::retarget_named_imports(root, corpus, &symbols);
+    crate::resolve::ts_reexport::emit_local_reexports(root, corpus);
 }
 
 pub(super) fn js_files(corpus: &FileExtraction) -> Vec<String> {
@@ -182,11 +183,49 @@ fn resolve_imported_refs(corpus: &mut FileExtraction) {
         if edge.relation != "references" {
             continue;
         }
-        if corpus
+        let file_target = corpus
             .nodes
             .iter()
-            .any(|node| node.id == edge.target && !node.source_file.is_empty())
+            .any(|node| node.id == edge.target && node.label == file_name(&node.source_file));
+        if !file_target
+            && corpus
+                .nodes
+                .iter()
+                .any(|node| node.id == edge.target && !node.source_file.is_empty())
         {
+            continue;
+        }
+        if file_target {
+            let stem = corpus
+                .nodes
+                .iter()
+                .find(|node| node.id == edge.target)
+                .map(|node| {
+                    node.label
+                        .rsplit_once('.')
+                        .map(|(stem, _)| stem)
+                        .unwrap_or(node.label.as_str())
+                        .to_owned()
+                })
+                .unwrap_or_default();
+            let hits: Vec<&str> = imports
+                .iter()
+                .filter(|(file, label, target)| {
+                    file == &edge.source_file
+                        && (label == &stem
+                            || corpus.nodes.iter().any(|node| {
+                                node.id == *target
+                                    && corpus.nodes.iter().any(|owner| {
+                                        owner.id == edge.target
+                                            && owner.source_file == node.source_file
+                                    })
+                            }))
+                })
+                .map(|(_, _, target)| target.as_str())
+                .collect();
+            if let [target] = hits.as_slice() {
+                edge.target = (*target).to_owned();
+            }
             continue;
         }
         if let Some((_, _, target)) = imports.iter().find(|(file, label, target)| {

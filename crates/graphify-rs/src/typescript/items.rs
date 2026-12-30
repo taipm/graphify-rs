@@ -1,6 +1,4 @@
-// Ported from graphify/extractors/engine.py:12263-12456, graphify/extractors/engine.py:14090-14308
-// graphify/extractors/engine.py:8820-9198 and graphify/extractors/engine.py:9201-9310
-
+// Ported from graphify/extractors/engine.py:12263-12456 and graphify/extractors/engine.py:14090-14308
 use tree_sitter::Node;
 
 use crate::ids::{DeclKind, make_id, normalize_id};
@@ -155,6 +153,10 @@ impl<'t> Extractor<'t> {
             let Some(name_node) = child.child_by_field_name("name") else {
                 continue;
             };
+            if name_node.kind() == "object_pattern" {
+                self.destructured(child, name_node);
+                continue;
+            }
             if name_node.kind() != "identifier" {
                 continue;
             }
@@ -402,6 +404,7 @@ impl<'t> Extractor<'t> {
     }
 
     fn expression(&mut self, node: Node<'t>) {
+        self.commonjs_export(node);
         self.require_imports(node);
         for child in children(node) {
             self.walk(child, None);

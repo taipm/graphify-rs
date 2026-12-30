@@ -2,6 +2,7 @@
 // and graphify/extractors/engine.py:11558-11640
 
 mod calls;
+mod cjs;
 mod config;
 mod imports;
 mod items;

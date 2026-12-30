@@ -25,6 +25,17 @@ pub fn extract(file: &mut Extractor, node: Node) {
         .as_deref()
         .map(|path| make_id(&[&file_stem(path)]))
         .unwrap_or_else(|| external_id(&raw));
+    if is_reexport {
+        file.edges.push(import_edge(
+            &file.file_id,
+            &target_id,
+            "imports_from",
+            file.path,
+            line,
+            "re-export",
+            type_only,
+        ));
+    }
     file.edges.push(import_edge(
         &file.file_id,
         &target_id,

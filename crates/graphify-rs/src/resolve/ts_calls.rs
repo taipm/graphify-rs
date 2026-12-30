@@ -41,10 +41,17 @@ fn resolve_one(
     corpus: &FileExtraction,
 ) -> Option<Edge> {
     let candidates = by_name.get(&call.callee)?;
+    let methods: HashSet<&str> = corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation == "method")
+        .map(|edge| edge.target.as_str())
+        .collect();
     let nodes: Vec<&crate::schema::Node> = candidates
         .iter()
         .filter_map(|index| corpus.nodes.get(*index))
         .filter(|node| is_js_ts(&node.source_file) || node.source_file.is_empty())
+        .filter(|node| !methods.contains(node.id.as_str()))
         .collect();
     let same: Vec<&crate::schema::Node> = nodes
         .iter()
@@ -52,11 +59,17 @@ fn resolve_one(
         .filter(|node| node.source_file == call.source_file)
         .collect();
     if let [target] = same.as_slice() {
-        return Some(call_edge(
-            call,
-            constructor_id(corpus, &target.id).unwrap_or(target.id.as_str()),
-            Confidence::Extracted,
-        ));
+        let method = corpus
+            .edges
+            .iter()
+            .any(|edge| edge.relation == "method" && edge.target == target.id);
+        if !method {
+            return Some(call_edge(
+                call,
+                constructor_id(corpus, &target.id).unwrap_or(target.id.as_str()),
+                Confidence::Extracted,
+            ));
+        }
     }
     let direct: Vec<&crate::schema::Node> = nodes
         .iter()
