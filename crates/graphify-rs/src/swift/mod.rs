@@ -178,8 +178,20 @@ impl<'t> Extractor<'t> {
         self.registry.resolve(&written, name, kind, &self.seen)
     }
 
-    pub fn member(&self, owner: &str, name: &str) -> String {
-        make_id(&[owner, name])
+    pub fn member(&mut self, owner: &str, name: &str, kind: crate::ids::DeclKind) -> String {
+        let written = make_id(&[owner, name]);
+        self.registry.resolve(&written, name, kind, &self.seen)
+    }
+
+    pub fn shared_stub(&mut self, name: &str) -> String {
+        let id = make_id(&[name]);
+        self.insert(schema::Node {
+            id: id.clone(),
+            label: name.to_owned(),
+            source_location: Some(String::new()),
+            ..schema::Node::default()
+        });
+        id
     }
 
     pub fn named(&mut self, name: &str) -> String {
@@ -212,6 +224,8 @@ impl<'t> Extractor<'t> {
                     | "optional_type"
                     | "array_type"
                     | "dictionary_type"
+                    | "function_type"
+                    | "tuple_type"
             ) || child.kind() == "type_identifier"
             {
                 Self::type_name(child, source)

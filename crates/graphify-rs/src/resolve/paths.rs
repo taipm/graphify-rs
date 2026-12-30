@@ -33,12 +33,6 @@ pub fn language(path: &str) -> Option<Language> {
         Some(Language::Blood)
     } else if path.ends_with(".swift") {
         Some(Language::Swift)
-    } else if path.ends_with(".ts")
-        || path.ends_with(".tsx")
-        || path.ends_with(".mts")
-        || path.ends_with(".cts")
-    {
-        Some(Language::TypeScript)
     } else {
         None
     }

@@ -41,4 +41,22 @@ pub fn resolve(corpus: &mut FileExtraction) {
         });
     }
     corpus.edges.extend(edges);
+    let files: std::collections::HashMap<String, String> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.clone(), node.source_file.clone()))
+        .collect();
+    for edge in &mut corpus.edges {
+        if edge.relation != "calls" || !edge.source_file.ends_with(".swift") {
+            continue;
+        }
+        let same_file = files
+            .get(&edge.source)
+            .zip(files.get(&edge.target))
+            .is_some_and(|(left, right)| !left.is_empty() && left == right);
+        if same_file {
+            edge.confidence = crate::schema::Confidence::Extracted;
+            edge.confidence_score = Some(1.0);
+        }
+    }
 }

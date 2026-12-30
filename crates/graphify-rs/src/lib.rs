@@ -13,7 +13,6 @@ pub mod rust;
 pub mod schema;
 pub mod swift;
 mod syntax;
-pub mod typescript;
 
 use std::path::Path;
 
