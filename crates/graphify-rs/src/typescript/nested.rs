@@ -16,19 +16,31 @@ const FUNCTION_VALUES: [&str; 4] = [
 
 impl<'t> Extractor<'t> {
     pub(super) fn nested(&mut self, body: Node<'t>, owner: &str) {
+        self.nested_named(body, owner, true);
+    }
+
+    fn nested_named(&mut self, body: Node<'t>, owner: &str, named: bool) {
         for child in children(body) {
-            self.nested_walk(child, owner);
+            self.nested_walk(child, owner, named);
         }
     }
 
-    fn nested_walk(&mut self, node: Node<'t>, owner: &str) {
+    fn nested_walk(&mut self, node: Node<'t>, owner: &str, named: bool) {
         if FUNCTION_TYPES.contains(&node.kind()) {
             if let Some(name) = field_text(node, "name", self.source) {
                 self.nested_function(node, owner, name);
             }
             return;
         }
-        if node.kind() == "lexical_declaration" || node.kind() == "variable_declaration" {
+        // Direct `const` callables only. A `let`/`var`, or a const nested in a
+        // block or anonymous callback, stays with the enclosing caller.
+        if named
+            && node.kind() == "lexical_declaration"
+            && node.child(0).is_some_and(|child| child.kind() == "const")
+            && node.parent().is_some_and(|parent| {
+                parent.kind() == "statement_block" || parent.kind() == "program"
+            })
+        {
             for child in children(node) {
                 if child.kind() != "variable_declarator" {
                     continue;
@@ -46,15 +58,18 @@ impl<'t> Extractor<'t> {
                     self.scoped_callable(child, owner, text(name_node, self.source));
                 }
             }
+            return;
         }
         if FUNCTION_VALUES.contains(&node.kind()) {
             if let Some(body) = node.child_by_field_name("body") {
-                self.nested(body, owner);
+                // Anonymous callbacks keep the enclosing caller. Their local
+                // consts stay anonymous; nested function declarations do not.
+                self.nested_named(body, owner, false);
             }
             return;
         }
         for child in children(node) {
-            self.nested_walk(child, owner);
+            self.nested_walk(child, owner, named);
         }
     }
 
@@ -67,7 +82,7 @@ impl<'t> Extractor<'t> {
         self.add_node(&id, &format!("{name}()"), line, true, false);
         self.add_edge(owner, &id, "contains", line, None);
         if let Some(body) = node.child_by_field_name("body") {
-            self.nested(body, &id);
+            self.nested_named(body, &id, true);
             self.bodies.push((id, body));
         }
     }
@@ -97,7 +112,7 @@ impl<'t> Extractor<'t> {
             .map(unwrap_value)
             .unwrap_or(node);
         if let Some(body) = value.child_by_field_name("body") {
-            self.nested(body, &id);
+            self.nested_named(body, &id, true);
             self.bodies.push((id, body));
         }
     }

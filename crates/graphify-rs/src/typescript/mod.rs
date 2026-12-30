@@ -135,7 +135,16 @@ fn module_indirect(
 }
 
 fn grammar(path: &str) -> Grammar {
-    if path.ends_with(".tsx") || path.ends_with(".jsx") {
+    // tree-sitter-javascript accepts JSX; the TypeScript grammar does not.
+    // `.js` component files otherwise recover by lifting nested arrows and
+    // dropping the exported component. The TSX grammar is the JSX-capable
+    // parser already in this crate.
+    if path.ends_with(".tsx")
+        || path.ends_with(".jsx")
+        || path.ends_with(".js")
+        || path.ends_with(".mjs")
+        || path.ends_with(".cjs")
+    {
         Grammar::Tsx
     } else {
         Grammar::TypeScript

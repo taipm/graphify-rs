@@ -418,6 +418,12 @@ fn lookup_export_seen(
         return None;
     }
     seen.push(target.to_owned());
+    if let Some(id) = symbols
+        .iter()
+        .find_map(|((file, label), id)| (file == target && label == name).then(|| id.clone()))
+    {
+        return Some(id);
+    }
     let want = crate::ids::normalize_id(name);
     if let Some(id) = symbols.iter().find_map(|((file, label), id)| {
         (file == target && crate::ids::normalize_id(label) == want).then(|| id.clone())
@@ -430,7 +436,8 @@ fn lookup_export_seen(
             continue;
         }
         if let Some(node) = corpus.nodes.iter().find(|node| node.id == edge.target) {
-            if crate::ids::normalize_id(node.label.trim_end_matches("()")) == want {
+            let label = node.label.trim_end_matches("()");
+            if label == name || crate::ids::normalize_id(label) == want {
                 return Some(node.id.clone());
             }
             if node.label == file_name(&node.source_file)

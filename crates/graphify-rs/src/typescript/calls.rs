@@ -304,6 +304,20 @@ fn shadowed(node: Node, name: &str, source: &str) -> bool {
         {
             return true;
         }
+        if scope.kind() == "for_in_statement"
+            && scope
+                .child_by_field_name("left")
+                .is_some_and(|left| pattern_binds(left, name, source))
+        {
+            return true;
+        }
+        if scope.kind() == "catch_clause"
+            && scope
+                .child_by_field_name("parameter")
+                .is_some_and(|param| pattern_binds(param, name, source))
+        {
+            return true;
+        }
         current = scope.parent();
     }
     false

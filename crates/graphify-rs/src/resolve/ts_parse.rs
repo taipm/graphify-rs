@@ -4,7 +4,12 @@ use tree_sitter::Parser;
 
 pub(super) fn parse(path: &str, source: &str) -> Option<tree_sitter::Tree> {
     let mut parser = Parser::new();
-    let grammar = if path.ends_with(".tsx") || path.ends_with(".jsx") {
+    let grammar = if path.ends_with(".tsx")
+        || path.ends_with(".jsx")
+        || path.ends_with(".js")
+        || path.ends_with(".mjs")
+        || path.ends_with(".cjs")
+    {
         crate::grammars::Grammar::Tsx
     } else {
         crate::grammars::Grammar::TypeScript
