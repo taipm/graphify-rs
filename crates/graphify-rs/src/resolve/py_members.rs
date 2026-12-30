@@ -158,13 +158,24 @@ pub fn resolve(corpus: &mut FileExtraction) {
             })
             .collect();
         if modules.len() != 1 {
+            // Upstream keys external plain imports by the caller's file node and
+            // looks that key up with the direct `contains` parent only
+            // (extract.py:7392-7397). A nested function's parent is its enclosing
+            // function, and a method has no `contains` parent, so those calls
+            // do not bind an external module.
+            let Some(direct_file) = file_of
+                .get(&raw.caller_nid)
+                .filter(|parent| nodes.get(parent.as_str()).is_some_and(|node| is_file(node)))
+            else {
+                continue;
+            };
             let external: Vec<String> = imported
-                .get(&caller_file)
+                .get(direct_file)
                 .into_iter()
                 .flatten()
                 .filter(|target| {
                     target.as_str() == receiver
-                        || aliases.get(&caller_file).and_then(|map| map.get(*target)) == Some(&rkey)
+                        || aliases.get(direct_file).and_then(|map| map.get(*target)) == Some(&rkey)
                         || nodes.get(target.as_str()).is_some_and(|node| {
                             node.source_file.is_empty()
                                 && (node.label == receiver || fold(&node.label) == rkey)
@@ -314,6 +325,10 @@ fn fold(label: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+fn is_file(node: &Node) -> bool {
+    is_python(&node.source_file) && node.source_file.rsplit('/').next() == Some(node.label.as_str())
 }
 
 fn is_python(path: &str) -> bool {

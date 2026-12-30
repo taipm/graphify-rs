@@ -17,7 +17,6 @@ pub fn bind(root: &Path, corpus: &mut FileExtraction) {
     bind_file_targets(corpus);
     symbol_imports(corpus);
     reexports(corpus);
-    uses(corpus);
 }
 
 pub fn finish(corpus: &mut FileExtraction) {
@@ -270,7 +269,7 @@ fn reexports(corpus: &mut FileExtraction) {
     corpus.edges.extend(extra);
 }
 
-fn uses(corpus: &mut FileExtraction) {
+pub fn uses(corpus: &mut FileExtraction) {
     let imported: HashMap<(&str, &str), &str> = corpus
         .edges
         .iter()

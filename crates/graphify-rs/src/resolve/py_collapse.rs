@@ -34,7 +34,11 @@ pub fn collapse(corpus: &mut FileExtraction) {
             continue;
         }
         if wins(&edge, existing) {
+            let context = edge.context.clone().or_else(|| existing.context.clone());
             kept[slot] = edge;
+            kept[slot].context = context;
+        } else if kept[slot].context.is_none() {
+            kept[slot].context = edge.context.clone();
         }
     }
     corpus.edges = kept;

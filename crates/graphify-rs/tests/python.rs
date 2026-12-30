@@ -340,6 +340,63 @@ fn aliased_and_relative_imports_resolve_across_files() {
 }
 
 #[test]
+fn external_module_calls_match_python_graphify() {
+    let extracted = Corpus::fixture("external-calls", "python_external").extract();
+    let graph = serde_json::to_value(extracted.graph).unwrap();
+    let golden: Value =
+        serde_json::from_str(include_str!("fixtures/python_external/graph.golden.json")).unwrap();
+    assert_eq!(
+        normalized(&graph["nodes"], "id"),
+        normalized(&golden["nodes"], "id")
+    );
+    assert_eq!(
+        normalized_links(&graph["links"]),
+        normalized_links(&golden["links"])
+    );
+}
+
+fn normalized(items: &Value, key: &str) -> Vec<Value> {
+    let mut rows: Vec<Value> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .map(|mut item| {
+            item.as_object_mut().unwrap().remove("community");
+            item
+        })
+        .collect();
+    rows.sort_by(|left, right| left[key].as_str().cmp(&right[key].as_str()));
+    rows
+}
+
+fn normalized_links(items: &Value) -> Vec<Value> {
+    let mut rows: Vec<Value> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .map(|mut item| {
+            item.as_object_mut().unwrap().remove("community");
+            item
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        (
+            left["source"].as_str(),
+            left["target"].as_str(),
+            left["relation"].as_str(),
+        )
+            .cmp(&(
+                right["source"].as_str(),
+                right["target"].as_str(),
+                right["relation"].as_str(),
+            ))
+    });
+    rows
+}
+
+#[test]
 fn function_body_imports_are_extracted() {
     let corpus = Corpus::empty("body-import");
     fs::write(
