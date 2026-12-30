@@ -23,18 +23,36 @@ pub fn annotate(root: Node, source: &str, raw_calls: &mut [RawCall]) {
             call.receiver_type = Some(type_name.clone());
         }
     }
-    let fields = field_types(root, source);
+    let fields = class_fields(root, source);
+    let owners = class_ranges(root, source);
     for call in raw_calls {
-        if call.receiver_type.is_some() {
-            continue;
-        }
         let Some(receiver) = call.receiver.as_deref() else {
             continue;
         };
-        let Some(field) = receiver.strip_prefix("this.") else {
+        if let Some(rest) = receiver.strip_prefix("this.") {
+            if call.receiver_type.is_some() {
+                continue;
+            }
+            let field = rest.split('.').next().unwrap_or(rest);
+            let line = call
+                .source_location
+                .as_deref()
+                .and_then(|location| location.trim_start_matches('L').parse::<usize>().ok())
+                .unwrap_or(0);
+            if let Some(type_name) = owners.iter().rev().find_map(|(start, end, class)| {
+                (*start <= line && line <= *end)
+                    .then(|| fields.get(class).and_then(|table| table.get(field)))
+                    .flatten()
+            }) {
+                call.receiver_type = Some(type_name.clone());
+            }
             continue;
-        };
-        if let Some(type_name) = fields.get(field) {
+        }
+        if call.receiver_type.is_some() || !receiver.contains('.') {
+            continue;
+        }
+        let root_name = receiver.split('.').next().unwrap_or(receiver);
+        if let Some(type_name) = table.get(root_name) {
             call.receiver_type = Some(type_name.clone());
         }
     }
@@ -54,18 +72,55 @@ fn type_table(root: Node, source: &str) -> HashMap<String, String> {
     table
 }
 
-fn field_types(root: Node, source: &str) -> HashMap<String, String> {
+fn class_ranges(root: Node, source: &str) -> Vec<(usize, usize, String)> {
+    let mut ranges = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if matches!(node.kind(), "class_declaration" | "class")
+            && let Some(name) = node.child_by_field_name("name")
+        {
+            ranges.push((
+                node.start_position().row + 1,
+                node.end_position().row + 1,
+                text(name, source).to_owned(),
+            ));
+        }
+        stack.extend(crate::syntax::children(node));
+    }
+    ranges
+}
+
+fn class_fields(root: Node, source: &str) -> HashMap<String, HashMap<String, String>> {
     let mut table = HashMap::new();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
+        if matches!(node.kind(), "class_declaration" | "class")
+            && let Some(name) = node.child_by_field_name("name")
+            && let Some(body) = node.child_by_field_name("body")
+        {
+            let owner = text(name, source).to_owned();
+            let fields = table.entry(owner).or_insert_with(HashMap::new);
+            collect_class_fields(body, source, fields);
+        }
+        stack.extend(crate::syntax::children(node));
+    }
+    table
+}
+
+fn collect_class_fields(body: Node, source: &str, table: &mut HashMap<String, String>) {
+    for node in crate::syntax::children(body) {
         if matches!(node.kind(), "public_field_definition" | "field_definition")
             && let Some(name) = node.child_by_field_name("name")
-            && let Some(annotation) = node.child_by_field_name("type")
-            && let Some(type_name) = bare_type(annotation, source)
         {
-            table
-                .entry(text(name, source).to_owned())
-                .or_insert(type_name);
+            let type_name = node
+                .child_by_field_name("type")
+                .and_then(|annotation| bare_type(annotation, source))
+                .or_else(|| constructed_field(node, source));
+            if let Some(type_name) = type_name {
+                table
+                    .entry(text(name, source).to_owned())
+                    .or_insert(type_name);
+            }
         }
         if node.kind() == "method_definition"
             && node
@@ -95,10 +150,62 @@ fn field_types(root: Node, source: &str) -> HashMap<String, String> {
                         .or_insert(type_name);
                 }
             }
+            if let Some(body) = node.child_by_field_name("body") {
+                collect_constructor_assignments(body, source, table);
+            }
         }
-        stack.extend(crate::syntax::children(node));
     }
-    table
+}
+
+fn constructed_field(node: Node, source: &str) -> Option<String> {
+    let value = node.child_by_field_name("value")?;
+    constructed_name(value, source)
+}
+
+fn constructed_name(value: Node, source: &str) -> Option<String> {
+    if value.kind() != "new_expression" {
+        return None;
+    }
+    let constructor = value.child_by_field_name("constructor")?;
+    matches!(constructor.kind(), "identifier" | "type_identifier")
+        .then(|| text(constructor, source).to_owned())
+}
+
+fn collect_constructor_assignments(body: Node, source: &str, table: &mut HashMap<String, String>) {
+    crate::syntax::walk_below(body, |node| {
+        if matches!(
+            node.kind(),
+            "function_declaration" | "arrow_function" | "function_expression" | "method_definition"
+        ) {
+            return false;
+        }
+        if node.kind() != "assignment_expression" {
+            return true;
+        }
+        let Some(left) = node.child_by_field_name("left") else {
+            return true;
+        };
+        let Some(right) = node.child_by_field_name("right") else {
+            return true;
+        };
+        if left.kind() != "member_expression" {
+            return true;
+        }
+        let Some(object) = left.child_by_field_name("object") else {
+            return true;
+        };
+        let Some(property) = left.child_by_field_name("property") else {
+            return true;
+        };
+        if object.kind() == "this"
+            && let Some(type_name) = constructed_name(right, source)
+        {
+            table
+                .entry(text(property, source).to_owned())
+                .or_insert(type_name);
+        }
+        true
+    });
 }
 
 fn bind_new(node: Node, source: &str, table: &mut HashMap<String, String>) {

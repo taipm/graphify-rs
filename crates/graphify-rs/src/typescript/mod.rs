@@ -121,16 +121,59 @@ fn module_indirect(
     let locals: std::collections::HashMap<&str, &str> = nodes
         .iter()
         .filter(|node| {
-            node.source_file == path.into() && node.callable && !node.label.starts_with('.')
+            node.source_file == path.into()
+                && node.callable
+                && !node.callable_class
+                && !node.label.starts_with('.')
         })
         .map(|node| (node.label.trim_end_matches("()"), node.id.as_ref()))
         .collect();
     crate::syntax::walk_below(root, |node| {
         if matches!(
             node.kind(),
-            "function_declaration" | "method_definition" | "arrow_function"
+            "function_declaration"
+                | "generator_function_declaration"
+                | "method_definition"
+                | "arrow_function"
+                | "function_expression"
+                | "function"
+                | "generator_function"
         ) {
             return false;
+        }
+        if node.kind() == "call_expression"
+            && let Some(args) = node.child_by_field_name("arguments")
+        {
+            for arg in crate::syntax::named_children(args) {
+                if arg.kind() != "identifier" {
+                    continue;
+                }
+                let name = crate::syntax::text(arg, source);
+                if let Some(target) = locals.get(name) {
+                    edges.push(Edge {
+                        source: file_id.to_owned().into(),
+                        target: (*target).to_owned().into(),
+                        relation: "indirect_call".to_owned().into(),
+                        context: Some("argument".to_owned()),
+                        confidence: crate::schema::Confidence::Inferred,
+                        confidence_score: Some(0.85),
+                        source_file: path.to_owned().into(),
+                        source_location: Some(format!("L{}", crate::syntax::line(arg))),
+                        weight: Some(1.0),
+                        ..Edge::default()
+                    });
+                } else {
+                    raw_calls.push(RawCall {
+                        caller_nid: file_id.to_owned().into(),
+                        callee: name.to_owned().into(),
+                        indirect: true,
+                        context: Some("argument".to_owned()),
+                        source_file: path.to_owned().into(),
+                        source_location: Some(format!("L{}", crate::syntax::line(arg))),
+                        ..RawCall::default()
+                    });
+                }
+            }
         }
         if node.kind() == "object" || node.kind() == "array" {
             for child in crate::syntax::named_children(node) {

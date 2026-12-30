@@ -27,7 +27,15 @@ pub fn member_receiver(object: Node, source: &str) -> Option<String> {
     }
     let owner = object.child_by_field_name("object")?;
     let property = object.child_by_field_name("property")?;
-    (owner.kind() == "this").then(|| format!("this.{}", text(property, source)))
+    if property.kind() != "property_identifier" {
+        return None;
+    }
+    let head = if owner.kind() == "this" {
+        "this".to_owned()
+    } else {
+        member_receiver(owner, source)?
+    };
+    Some(format!("{head}.{}", text(property, source)))
 }
 
 pub fn owner_class<'a>(file: &'a Extractor, caller: &str) -> Option<&'a str> {
