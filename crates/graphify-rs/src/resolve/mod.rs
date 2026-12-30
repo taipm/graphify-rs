@@ -21,6 +21,7 @@ mod stubs;
 mod swift_dispatch;
 mod swift_members;
 mod swift_merge;
+mod swift_scope;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -31,9 +32,32 @@ use crate::schema::{FileExtraction, Origin, RustUseKind};
 pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction {
     let mut corpus = FileExtraction::default();
     for extraction in extractions {
+        let path = extraction
+            .nodes
+            .iter()
+            .find(|node| !node.source_file.is_empty())
+            .map(|node| node.source_file.clone());
         corpus.nodes.extend(extraction.nodes);
         corpus.edges.extend(extraction.edges);
         corpus.raw_calls.extend(extraction.raw_calls);
+        if let Some(path) = path {
+            if !extraction.swift_types.is_empty() {
+                corpus.swift_types.extend(
+                    extraction
+                        .swift_types
+                        .into_iter()
+                        .map(|(name, ty)| (format!("{path}\u{1f}{name}"), ty)),
+                );
+            }
+            if !extraction.swift_factories.is_empty() {
+                corpus.swift_factories.extend(
+                    extraction
+                        .swift_factories
+                        .into_iter()
+                        .map(|(name, bind)| (format!("{path}\u{1f}{name}"), bind)),
+                );
+            }
+        }
         corpus.rust_modules.extend(extraction.rust_modules);
         corpus
             .python_unresolved
@@ -65,6 +89,8 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
 
 fn finish(corpus: &mut FileExtraction) {
     corpus.raw_calls.clear();
+    corpus.swift_types.clear();
+    corpus.swift_factories.clear();
     corpus.edges.retain(|edge| {
         edge.rust_use
             .as_ref()

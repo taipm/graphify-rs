@@ -3,6 +3,7 @@
 
 mod calls;
 mod items;
+mod types;
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,6 +36,8 @@ pub fn extract(path: &str, source: &str) -> Result<FileExtraction, String> {
         nodes: extractor.nodes,
         edges: extractor.edges,
         raw_calls: extractor.raw_calls,
+        swift_types: extractor.swift_types,
+        swift_factories: extractor.swift_factories,
         ..FileExtraction::default()
     })
 }
@@ -67,6 +70,8 @@ pub(super) struct Extractor<'t> {
     pub bodies: Vec<Body<'t>>,
     pub initializers: Vec<(String, Node<'t>)>,
     pub raw_calls: Vec<schema::RawCall>,
+    pub swift_types: HashMap<String, String>,
+    pub swift_factories: HashMap<String, (String, String)>,
 }
 
 impl<'t> Extractor<'t> {
@@ -91,6 +96,8 @@ impl<'t> Extractor<'t> {
             bodies: Vec::new(),
             initializers: Vec::new(),
             raw_calls: Vec::new(),
+            swift_types: HashMap::new(),
+            swift_factories: HashMap::new(),
         };
         let name = path.rsplit('/').next().unwrap_or(path);
         extractor.add_node(&file_id, name, 1, false, false);

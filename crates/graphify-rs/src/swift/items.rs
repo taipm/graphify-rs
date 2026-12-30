@@ -132,6 +132,7 @@ pub fn declare_function<'t>(extractor: &mut Extractor<'t>, node: Node<'t>, owner
             &written,
             owner.map(|owner| owner.id.as_str()),
         );
+        crate::swift::types::record_parameters(extractor, node);
         extractor.bodies.push(crate::swift::Body {
             caller: written,
             node,
@@ -160,6 +161,7 @@ pub fn declare_function<'t>(extractor: &mut Extractor<'t>, node: Node<'t>, owner
         extractor.bind_local(name, &id);
     }
     crate::swift::calls::type_refs(extractor, node, &id, owner.map(|owner| owner.id.as_str()));
+    crate::swift::types::record_parameters(extractor, node);
     extractor
         .bodies
         .push(crate::swift::Body { caller: id, node });
@@ -192,6 +194,7 @@ pub fn declare_property<'t>(extractor: &mut Extractor<'t>, node: Node<'t>, owner
             );
         }
     }
+    crate::swift::types::record_property(extractor, node);
     extractor.initializers.push((owner.id.clone(), node));
     let computed = children(node)
         .into_iter()

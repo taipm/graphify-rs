@@ -200,6 +200,9 @@ pub struct RawCall {
     pub python_attr_read: bool,
     pub python_local: Option<String>,
     pub python_import_file: Option<String>,
+    /// The caller's file already named this callee as a type it does not define.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub via_stub: bool,
     pub source_file: String,
     pub source_location: Option<String>,
 }
@@ -227,6 +230,12 @@ pub struct FileExtraction {
     /// Local name -> absolute module for a module-level import the scan root cannot resolve.
     pub python_unresolved:
         std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+    /// Swift local name to receiver type, collected while the file is extracted.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub swift_types: std::collections::HashMap<String, String>,
+    /// Swift `let x = Factory.make()` bindings resolved after the corpus is merged.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub swift_factories: std::collections::HashMap<String, (String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

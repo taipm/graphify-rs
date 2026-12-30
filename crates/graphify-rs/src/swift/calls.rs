@@ -9,6 +9,7 @@ use crate::syntax::{children, line, text, walk_below};
 pub fn extract(extractor: &mut Extractor<'_>) {
     let bodies = std::mem::take(&mut extractor.bodies);
     for body in &bodies {
+        crate::swift::types::record_locals(extractor, body.node);
         call_sites(extractor, body.node, &body.caller);
     }
     extractor.bodies = bodies;
@@ -177,6 +178,33 @@ fn call_sites(extractor: &mut Extractor<'_>, node: Node<'_>, caller: &str) {
     });
 }
 
+fn receiver_name(node: Node<'_>, source: &str) -> Option<String> {
+    if node.kind() == "simple_identifier" {
+        return Some(text(node, source).to_owned());
+    }
+    if node.kind() == "self_expression" {
+        return Some("self".to_owned());
+    }
+    if node.kind() != "navigation_expression" {
+        return None;
+    }
+    let head = children(node).into_iter().next()?;
+    if head.kind() == "simple_identifier" {
+        return Some(text(head, source).to_owned());
+    }
+    if head.kind() == "self_expression" {
+        return children(node).into_iter().find_map(|child| {
+            (child.kind() == "navigation_suffix").then(|| {
+                children(child)
+                    .into_iter()
+                    .find(|part| part.kind() == "simple_identifier")
+                    .map(|part| text(part, source).to_owned())
+            })?
+        });
+    }
+    None
+}
+
 fn local_types(node: Node<'_>, source: &str) -> std::collections::HashMap<String, String> {
     let mut locals = std::collections::HashMap::new();
     walk_below(node, |child| {
@@ -231,22 +259,17 @@ fn record_call(
                     .find(|child| child.kind() == "simple_identifier")
             })
             .map(|child| text(child, source));
-        let receiver = children(target).into_iter().find_map(|child| {
-            if child.kind() == "simple_identifier" {
-                Some(text(child, source))
-            } else if child.kind() == "self_expression" {
-                Some("self")
-            } else {
-                None
-            }
-        });
+        let receiver = children(target)
+            .into_iter()
+            .next()
+            .and_then(|child| receiver_name(child, source));
         if let Some(method) = method {
-            let receiver_type = receiver.and_then(|name| locals.get(name).cloned());
+            let receiver_type = receiver.as_ref().and_then(|name| locals.get(name).cloned());
             extractor.raw_calls.push(RawCall {
                 caller_nid: caller.to_owned(),
                 callee: method.to_owned(),
                 is_member_call: true,
-                receiver: receiver.map(str::to_owned),
+                receiver: receiver.clone(),
                 receiver_type,
                 source_file: extractor.path.to_owned(),
                 source_location: Some(format!("L{line}")),
@@ -278,6 +301,10 @@ fn record_call(
     extractor.raw_calls.push(RawCall {
         caller_nid: caller.to_owned(),
         callee: name.to_owned(),
+        via_stub: extractor
+            .nodes
+            .iter()
+            .any(|node| node.label == name && node.source_file.is_empty()),
         source_file: extractor.path.to_owned(),
         source_location: Some(format!("L{line}")),
         ..RawCall::default()
