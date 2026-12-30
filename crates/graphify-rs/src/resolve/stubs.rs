@@ -2,6 +2,7 @@
 // and graphify/extract.py:15672-15693
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use crate::discover::Language;
 use crate::resolve::crates::Crates;
@@ -11,8 +12,20 @@ use crate::syntax::is_identifier;
 
 const SUPERTYPE_RELATIONS: [&str; 3] = ["inherits", "implements", "extends"];
 
-pub fn rewire(corpus: &mut FileExtraction, stubs: &[Stub], crates: &Crates) {
+pub fn rewire(corpus: &mut FileExtraction, stubs: &[Stub], crates: &Crates, root: &Path) {
     let answers = answers(corpus, stubs, crates);
+    let aliases = alias_files(corpus);
+    let unresolved = corpus.python_unresolved.clone();
+    let labels: HashMap<&str, &str> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node.label.as_str()))
+        .collect();
+    let files: HashMap<&str, &str> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node.source_file.as_str()))
+        .collect();
     for edge in &mut corpus.edges {
         let spoken = language(&edge.source_file);
         if let Some(definition) = answers
@@ -32,6 +45,17 @@ pub fn rewire(corpus: &mut FileExtraction, stubs: &[Stub], crates: &Crates) {
         if let Some(definition) = definition
             && definition.is_reachable_from(spoken)
         {
+            if blocked_annotation(
+                edge,
+                &labels,
+                &files,
+                &unresolved,
+                &aliases,
+                definition,
+                root,
+            ) {
+                continue;
+            }
             edge.target.clone_from(&definition.id);
             if answer.by_name_only {
                 edge.confidence = Confidence::Inferred;
@@ -127,6 +151,68 @@ fn answers(corpus: &FileExtraction, stubs: &[Stub], crates: &Crates) -> HashMap<
         }
     }
     answers
+}
+
+fn blocked_annotation(
+    edge: &Edge,
+    labels: &HashMap<&str, &str>,
+    files: &HashMap<&str, &str>,
+    unresolved: &HashMap<String, HashMap<String, String>>,
+    aliases: &HashMap<String, HashSet<String>>,
+    definition: &Definition,
+    root: &Path,
+) -> bool {
+    if unresolved.is_empty()
+        || edge.relation != "references"
+        || !matches!(
+            edge.context.as_deref(),
+            Some("parameter_type" | "return_type" | "generic_arg")
+        )
+        || edge.source_file.is_empty()
+    {
+        return false;
+    }
+    let Some(label) = labels.get(edge.target.as_str()) else {
+        return false;
+    };
+    let Some(module) = unresolved
+        .get(&edge.source_file)
+        .and_then(|bindings| bindings.get(*label))
+    else {
+        return false;
+    };
+    let candidates = aliases.get(&crate::ids::make_id(&[module]));
+    let candidate = files.get(definition.id.as_str()).copied().unwrap_or("");
+    let _ = root;
+    candidate.is_empty()
+        || candidates.is_none_or(|files| files.len() != 1 || !files.contains(candidate))
+}
+
+fn alias_files(corpus: &FileExtraction) -> HashMap<String, HashSet<String>> {
+    let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
+    for node in &corpus.nodes {
+        if !node.source_file.ends_with(".py") || node.label != file_label(&node.source_file) {
+            continue;
+        }
+        let stem = crate::ids::file_stem(&node.source_file);
+        let module = if stem.ends_with("/__init__") {
+            stem.trim_end_matches("/__init__").replace('/', ".")
+        } else {
+            stem.replace('/', ".")
+        };
+        if module.is_empty() {
+            continue;
+        }
+        aliases
+            .entry(crate::ids::make_id(&[&module]))
+            .or_default()
+            .insert(node.source_file.clone());
+    }
+    aliases
+}
+
+fn file_label(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 fn local_name(edge: &Edge) -> Option<&str> {

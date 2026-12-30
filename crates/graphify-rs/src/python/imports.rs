@@ -195,7 +195,7 @@ fn from_import(
     edges
 }
 
-fn bindings(node: Node, source: &str) -> Vec<(String, String)> {
+pub(crate) fn bindings(node: Node, source: &str) -> Vec<(String, String)> {
     let mut bindings = Vec::new();
     let mut past_import = false;
     for child in crate::syntax::children(node) {

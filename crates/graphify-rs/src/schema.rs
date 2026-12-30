@@ -217,6 +217,9 @@ pub struct FileExtraction {
     pub edges: Vec<Edge>,
     pub raw_calls: Vec<RawCall>,
     pub rust_modules: Vec<RustModule>,
+    /// Local name -> absolute module for a module-level import the scan root cannot resolve.
+    pub python_unresolved:
+        std::collections::HashMap<String, std::collections::HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

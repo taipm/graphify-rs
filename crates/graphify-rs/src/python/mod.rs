@@ -15,6 +15,7 @@ mod scope;
 mod shadow;
 mod types;
 mod typing;
+mod unresolved;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -64,10 +65,16 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     edges.extend(call_edges);
     let file_id = make_id(&[&file_stem(path)]);
     rationale::extract(path, source, tree_root, &file_id, &mut nodes, &mut edges);
+    let mut python_unresolved = std::collections::HashMap::new();
+    let unresolved = unresolved::collect(root, path, source, tree_root);
+    if !unresolved.is_empty() {
+        python_unresolved.insert(path.to_owned(), unresolved);
+    }
     Ok(FileExtraction {
         nodes,
         edges,
         raw_calls,
+        python_unresolved,
         ..FileExtraction::default()
     })
 }

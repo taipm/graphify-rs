@@ -273,6 +273,50 @@ fn nested_function_annotations_are_not_references() {
 }
 
 #[test]
+fn unresolved_package_import_keeps_annotation_on_the_stub() {
+    let corpus = Corpus::empty("unresolved-ann");
+    fs::write(corpus.0.join("models.py"), "class _Foo:\n    pass\n").unwrap();
+    fs::write(
+        corpus.0.join("app.py"),
+        "from pkg.models import _Foo\n\ndef use(value: _Foo) -> _Foo:\n    return value\n",
+    )
+    .unwrap();
+    let graph = corpus.extract().graph;
+    let stub = graph
+        .nodes
+        .iter()
+        .find(|node| node.label == "_Foo" && node.source_file.is_empty());
+    let class = graph
+        .nodes
+        .iter()
+        .find(|node| node.label == "_Foo" && node.source_file == "models.py");
+    let user = graph.nodes.iter().find(|node| node.label == "use()");
+    let (Some(stub), Some(class), Some(user)) = (stub, class, user) else {
+        panic!("missing nodes: {:?}", graph.nodes);
+    };
+    assert_eq!(stub.id, "foo");
+    assert!(
+        graph.links.iter().any(|edge| {
+            edge.source == user.id
+                && edge.target == stub.id
+                && edge.relation == "references"
+                && matches!(
+                    edge.context.as_deref(),
+                    Some("parameter_type" | "return_type")
+                )
+        }),
+        "annotation left the stub: {:?}",
+        graph.links
+    );
+    assert!(
+        graph.links.iter().all(|edge| {
+            !(edge.source == user.id && edge.target == class.id && edge.relation == "references")
+        }),
+        "annotation rewired onto the class"
+    );
+}
+
+#[test]
 fn aliased_and_relative_imports_resolve_across_files() {
     let corpus = Corpus::empty("aliases");
     fs::write(

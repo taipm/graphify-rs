@@ -51,6 +51,7 @@ pub fn extract(path: &str, source: &str) -> Result<FileExtraction, String> {
         edges,
         raw_calls: calls.raw_calls,
         rust_modules: external_modules(root, path, source),
+        ..FileExtraction::default()
     })
 }
 

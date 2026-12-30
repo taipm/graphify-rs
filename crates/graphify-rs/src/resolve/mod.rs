@@ -29,13 +29,16 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
         corpus.edges.extend(extraction.edges);
         corpus.raw_calls.extend(extraction.raw_calls);
         corpus.rust_modules.extend(extraction.rust_modules);
+        corpus
+            .python_unresolved
+            .extend(extraction.python_unresolved);
     }
     let crates = Crates::new(root, &corpus.nodes);
 
     collisions::disambiguate(&mut corpus);
     let stubs = stubs::collect(&corpus);
     modules::bind_imports(&mut corpus, &crates);
-    stubs::rewire(&mut corpus, &stubs, &crates);
+    stubs::rewire(&mut corpus, &stubs, &crates, root);
     calls::resolve(&mut corpus, &crates);
     let resolved = members::resolve(&corpus);
     corpus.edges.extend(resolved);
