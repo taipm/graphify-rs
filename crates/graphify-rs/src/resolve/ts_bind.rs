@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use rayon::prelude::*;
+
 use crate::resolve::ts_imports::{js_files, lookup_export_ci};
 use crate::resolve::ts_parse::{module_of, parse};
 use crate::schema::FileExtraction;
@@ -16,24 +18,41 @@ pub(super) fn retarget_named_imports(
     let files = js_files(corpus);
     let mut extra = Vec::new();
     let mut stale = Vec::new();
-    for relation_pass in ["re_exports", "imports"] {
-        for path in &files {
+    type Spec = (String, String, String, String, bool);
+    let generation = crate::resolve::ts_parse::generation();
+    let specs_by_file: Vec<Vec<Spec>> = files
+        .par_iter()
+        .map(|path| {
+            crate::resolve::ts_parse::enter(generation);
             let Some(source) = crate::resolve::ts_parse::read_source(root, path) else {
-                continue;
+                return Vec::new();
             };
             let Some(tree) = parse(path, &source) else {
-                continue;
+                return Vec::new();
             };
             let mut specs = Vec::new();
             collect_specs(tree.root_node(), &source, root, path, &mut specs);
+            specs
+        })
+        .collect();
+    let labels: HashMap<&str, &str> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_ref(), node.label.trim_end_matches("()")))
+        .collect();
+    let lookup = crate::resolve::ts_lookup::snapshot(corpus, symbols);
+    let index = crate::resolve::ts_resolve_index::current(corpus);
+    for relation_pass in ["re_exports", "imports"] {
+        for (path, specs) in files.iter().zip(specs_by_file.iter()) {
             let file_id = crate::ids::make_id(&[&crate::ids::file_stem(path)]);
             for (line, relation, module, name, type_only) in specs {
                 if relation != relation_pass {
                     continue;
                 }
-                let provisional = crate::ids::make_id(&[&crate::ids::file_stem(&module), &name]);
-                let target = lookup_export_ci(symbols, corpus, &module, &name)
-                    .unwrap_or_else(|| provisional.clone());
+                let provisional = crate::ids::make_id(&[&crate::ids::file_stem(module), name]);
+                let target =
+                    lookup_export_ci(symbols, lookup.as_ref(), index.as_ref(), module, name)
+                        .unwrap_or_else(|| provisional.clone());
                 stale.push((
                     path.clone(),
                     relation.clone(),
@@ -51,9 +70,9 @@ pub(super) fn retarget_named_imports(
                     target: target.into(),
                     relation: relation.clone().into(),
                     context: Some(context.to_owned()),
-                    type_only,
+                    type_only: *type_only,
                     source_file: path.clone().into(),
-                    source_location: Some(line),
+                    source_location: Some(line.clone()),
                     weight: Some(1.0),
                     ..crate::schema::Edge::default()
                 });
@@ -68,15 +87,9 @@ pub(super) fn retarget_named_imports(
                 )
             })
             .collect();
-        let labels: HashMap<String, String> = corpus
-            .nodes
+        let stale_names: std::collections::HashSet<(String, String, String)> = stale
             .iter()
-            .map(|node| {
-                (
-                    node.id.to_string(),
-                    node.label.trim_end_matches("()").to_owned(),
-                )
-            })
+            .map(|(file, _, _, name, spec_line)| (file.clone(), spec_line.clone(), name.clone()))
             .collect();
         corpus.edges.retain(|edge| {
             if edge.relation != relation_pass.into() || edge.context.as_deref() == Some("export") {
@@ -85,8 +98,8 @@ pub(super) fn retarget_named_imports(
             if relation_pass == "re_exports" {
                 return false;
             }
-            let line = edge.source_location.clone().unwrap_or_default();
-            if !named_lines.contains(&(edge.source_file.to_string(), line.clone())) {
+            let line = edge.source_location.as_deref().unwrap_or("");
+            if !named_lines.contains(&(edge.source_file.to_string(), line.to_owned())) {
                 return true;
             }
             let Some(label) = labels.get(edge.target.as_ref()) else {
@@ -103,9 +116,11 @@ pub(super) fn retarget_named_imports(
             {
                 return false;
             }
-            stale.iter().all(|(file, _, _, name, spec_line)| {
-                file.as_str() != edge.source_file.as_ref() || spec_line != &line || name != label
-            })
+            !stale_names.contains(&(
+                edge.source_file.to_string(),
+                line.to_owned(),
+                (*label).to_owned(),
+            ))
         });
         stale.clear();
         corpus.edges.append(&mut extra);

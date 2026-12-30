@@ -1,14 +1,59 @@
-#[cfg(test)]
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 #[cfg(test)]
+use std::collections::HashMap;
+#[cfg(test)]
+use std::sync::{Mutex, MutexGuard};
+
 static OPS: AtomicU64 = AtomicU64::new(0);
+static REBUILDS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+static REBUILD_GENS: Mutex<Option<HashMap<u64, u64>>> = Mutex::new(None);
+
+pub(crate) fn timing_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("GRAPHIFY_PHASE").is_some())
+}
 
 pub(crate) fn bump(count: u64) {
+    if cfg!(test) || timing_enabled() {
+        OPS.fetch_add(count, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn note_index_rebuild() {
+    if cfg!(test) || timing_enabled() {
+        REBUILDS.fetch_add(1, Ordering::Relaxed);
+    }
     #[cfg(test)]
-    OPS.fetch_add(count, Ordering::Relaxed);
-    #[cfg(not(test))]
-    let _ = count;
+    {
+        let generation = crate::resolve::ts_parse::generation();
+        let mut rebuilds = rebuild_gens();
+        let counts = rebuilds.get_or_insert_with(HashMap::new);
+        *counts.entry(generation).or_insert(0) += 1;
+    }
+}
+
+pub(crate) fn phase(name: &str, started: Instant) {
+    if timing_enabled() {
+        eprintln!(
+            "phase {name} {:.3} ops {} rebuilds {}",
+            started.elapsed().as_secs_f64(),
+            OPS.load(Ordering::Relaxed),
+            REBUILDS.load(Ordering::Relaxed)
+        );
+    }
+}
+
+#[cfg(test)]
+fn rebuild_gens() -> MutexGuard<'static, Option<HashMap<u64, u64>>> {
+    match REBUILD_GENS.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 #[cfg(test)]
@@ -22,41 +67,52 @@ fn count() -> u64 {
 }
 
 #[cfg(test)]
+fn rebuild_count() -> u64 {
+    let generation = crate::resolve::ts_parse::generation();
+    rebuild_gens()
+        .as_ref()
+        .and_then(|counts| counts.get(&generation).copied())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process;
 
-    use super::{count, reset};
+    use super::{count, rebuild_count, reset};
 
-    fn scratch(name: &str) -> PathBuf {
+    fn scratch(name: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
         let root = std::env::temp_dir().join(format!(
             "graphify-rs-ts-ops-{name}-{}-{}",
             process::id(),
             std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)?
                 .as_nanos()
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        root
+        fs::create_dir_all(&root)?;
+        Ok(root)
     }
 
-    fn put(root: &Path, path: &str, text: &str) {
+    fn put(root: &Path, path: &str, text: &str) -> Result<(), Box<dyn std::error::Error>> {
         let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, text)?;
+        Ok(())
     }
 
-    fn corpus(name: &str, files: usize) -> PathBuf {
-        let root = scratch(name);
+    fn corpus(name: &str, files: usize) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let root = scratch(name)?;
         for index in 0..files {
             put(
                 &root,
                 &format!("rs/m{index}.rs"),
                 &format!("pub fn f{index}() -> i32 {{ {index} }}\n"),
-            );
+            )?;
             put(
                 &root,
                 &format!("ts/f{index}.ts"),
@@ -64,9 +120,9 @@ mod tests {
                     "import {{ helper }} from './f{}'\nexport function helper() {{ return {index} }}\nexport function run() {{ return helper() }}\n",
                     (index + 1) % files
                 ),
-            );
+            )?;
         }
-        root
+        Ok(root)
     }
 
     fn ops_for(root: &Path) -> u64 {
@@ -79,9 +135,10 @@ mod tests {
     }
 
     #[test]
-    fn doubling_a_mixed_corpus_grows_resolution_ops_near_linearly() {
-        let small = corpus("small", 40);
-        let large = corpus("large", 80);
+    fn doubling_a_mixed_corpus_grows_resolution_ops_near_linearly()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let small = corpus("small", 40)?;
+        let large = corpus("large", 80)?;
         let small_ops = ops_for(&small);
         let large_ops = ops_for(&large);
         let _ = fs::remove_dir_all(&small);
@@ -91,5 +148,46 @@ mod tests {
             large_ops <= small_ops * 5 / 2,
             "doubling grew from {small_ops} ops to {large_ops} ops"
         );
+        Ok(())
+    }
+
+    fn class_corpus(name: &str, files: usize) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let root = scratch(name)?;
+        for index in 0..files {
+            put(
+                &root,
+                &format!("rs/m{index}.rs"),
+                &format!("pub fn f{index}() -> i32 {{ {index} }}\n"),
+            )?;
+            let parent = (index + 1) % files;
+            put(
+                &root,
+                &format!("ts/f{index}.ts"),
+                &format!(
+                    "import {{ Child{parent} }} from './f{parent}'\nexport class Child{index} extends Child{parent} {{\n  run() {{ return {index} }}\n}}\n"
+                ),
+            )?;
+        }
+        Ok(root)
+    }
+
+    #[test]
+    fn index_rebuilds_stay_bounded_with_eight_threads() -> Result<(), Box<dyn std::error::Error>> {
+        let root = class_corpus("rebuilds", 48)?;
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build()?;
+        crate::set_experimental_ts(true);
+        let rebuilds = pool.install(|| {
+            let files = crate::discover::discover_with(&root, true).files;
+            let extracted = crate::extract_graph(&root, &files);
+            assert!(!extracted.graph.nodes.is_empty());
+            rebuild_count()
+        });
+        let _ = fs::remove_dir_all(&root);
+        assert!(rebuilds > 0, "index rebuild counter stayed at zero");
+        assert!(
+            rebuilds <= 8,
+            "index rebuilt {rebuilds} times with 8 threads"
+        );
+        Ok(())
     }
 }

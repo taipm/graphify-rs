@@ -57,22 +57,28 @@ pub fn merge(corpus: &mut FileExtraction) {
         strip_marks(corpus);
         return;
     }
-    let mut edges = Vec::with_capacity(corpus.edges.len());
-    for mut edge in corpus.edges.drain(..) {
-        let rewritten = rewrite.contains_key(edge.source.as_ref())
-            || rewrite.contains_key(edge.target.as_ref());
-        if let Some(target) = rewrite.get(edge.source.as_ref()) {
-            edge.source = target.as_str().into();
-        }
-        if let Some(target) = rewrite.get(edge.target.as_ref()) {
-            edge.target = target.as_str().into();
-        }
-        if rewritten && edge.source == edge.target {
-            continue;
-        }
-        edges.push(edge);
-    }
-    corpus.edges = edges;
+    use rayon::prelude::*;
+    let edges: Vec<Option<crate::schema::Edge>> = corpus
+        .edges
+        .par_iter()
+        .map(|edge| {
+            let mut edge = edge.clone();
+            let rewritten = rewrite.contains_key(edge.source.as_ref())
+                || rewrite.contains_key(edge.target.as_ref());
+            if let Some(target) = rewrite.get(edge.source.as_ref()) {
+                edge.source = target.as_str().into();
+            }
+            if let Some(target) = rewrite.get(edge.target.as_ref()) {
+                edge.target = target.as_str().into();
+            }
+            if rewritten && edge.source == edge.target {
+                None
+            } else {
+                Some(edge)
+            }
+        })
+        .collect();
+    corpus.edges = edges.into_iter().flatten().collect();
     corpus
         .nodes
         .retain(|node| !rewrite.contains_key(node.id.as_ref()));
@@ -111,9 +117,10 @@ fn marked(node: &crate::schema::Node, key: &str) -> bool {
 }
 
 fn strip_marks(corpus: &mut FileExtraction) {
-    for node in &mut corpus.nodes {
+    use rayon::prelude::*;
+    corpus.nodes.par_iter_mut().for_each(|node| {
         let Some(metadata) = node.metadata.as_mut() else {
-            continue;
+            return;
         };
         metadata.remove("swift_extension");
         metadata.remove("swift_extension_label");
@@ -121,5 +128,5 @@ fn strip_marks(corpus: &mut FileExtraction) {
         if metadata.is_empty() {
             node.metadata = None;
         }
-    }
+    });
 }

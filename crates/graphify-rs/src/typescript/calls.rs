@@ -4,7 +4,7 @@ use tree_sitter::Node;
 
 use crate::builtins::LANGUAGE_GLOBALS;
 use crate::schema::{Confidence, Edge, RawCall};
-use crate::syntax::{children, line, named_children, text};
+use crate::syntax::{line, named_children, text};
 use crate::typescript::Extractor;
 
 pub fn track_module_closures<'t>(root: Node<'t>, file: &mut Extractor<'t>) {
@@ -162,8 +162,14 @@ fn walk(
         _ => {}
     }
     let child_refs = refs && node.kind() != "method_definition";
-    for child in children(node) {
-        walk(file, child, caller, child_refs, edges, raw_calls);
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        loop {
+            walk(file, cursor.node(), caller, child_refs, edges, raw_calls);
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
     }
 }
 
@@ -366,92 +372,27 @@ fn shadowed(node: Node, name: &str, source: &str) -> bool {
                 | "function_expression"
                 | "function"
                 | "generator_function"
-        ) && binds(scope, name, source)
+        ) && crate::typescript::bindings::binds(scope, name, source)
         {
             return true;
         }
         if scope.kind() == "for_in_statement"
             && scope
                 .child_by_field_name("left")
-                .is_some_and(|left| pattern_binds(left, name, source))
+                .is_some_and(|left| crate::typescript::bindings::pattern_binds(left, name, source))
         {
             return true;
         }
         if scope.kind() == "catch_clause"
-            && scope
-                .child_by_field_name("parameter")
-                .is_some_and(|param| pattern_binds(param, name, source))
+            && scope.child_by_field_name("parameter").is_some_and(|param| {
+                crate::typescript::bindings::pattern_binds(param, name, source)
+            })
         {
             return true;
         }
         current = scope.parent();
     }
     false
-}
-
-fn binds(scope: Node, name: &str, source: &str) -> bool {
-    if let Some(params) = scope.child_by_field_name("parameters")
-        && named_children(params).into_iter().any(|param| {
-            let pattern = param.child_by_field_name("pattern").unwrap_or(param);
-            pattern_binds(pattern, name, source)
-        })
-    {
-        return true;
-    }
-    if scope.kind() == "arrow_function"
-        && scope
-            .child_by_field_name("parameter")
-            .is_some_and(|param| text(param, source) == name)
-    {
-        return true;
-    }
-    let Some(body) = scope.child_by_field_name("body") else {
-        return false;
-    };
-    let mut found = false;
-    crate::syntax::walk_below(body, |node| {
-        if matches!(
-            node.kind(),
-            "function_declaration"
-                | "generator_function_declaration"
-                | "method_definition"
-                | "arrow_function"
-                | "function_expression"
-                | "function"
-                | "generator_function"
-        ) {
-            return false;
-        }
-        if node.kind() == "variable_declarator"
-            && node
-                .child_by_field_name("name")
-                .is_some_and(|bound| pattern_binds(bound, name, source))
-        {
-            found = true;
-            return false;
-        }
-        true
-    });
-    found
-}
-
-fn pattern_binds(pattern: Node, name: &str, source: &str) -> bool {
-    if pattern.kind() == "identifier" || pattern.kind() == "shorthand_property_identifier_pattern" {
-        return text(pattern, source) == name;
-    }
-    let mut found = false;
-    crate::syntax::walk_below(pattern, |node| {
-        if matches!(
-            node.kind(),
-            "identifier" | "shorthand_property_identifier_pattern"
-        ) && text(node, source) == name
-        {
-            found = true;
-            return false;
-        }
-        true
-    });
-    found
 }
 
 fn jsx(

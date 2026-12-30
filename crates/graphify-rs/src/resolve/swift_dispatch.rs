@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use rayon::prelude::*;
+
 use crate::schema::{Confidence, Edge, FileExtraction};
 
 pub fn resolve(corpus: &mut FileExtraction) {
@@ -52,68 +54,98 @@ pub fn resolve(corpus: &mut FileExtraction) {
         .filter(|edge| edge.relation.as_ref() == "dispatches_to")
         .map(|edge| (edge.source.to_string(), edge.target.to_string()))
         .collect();
+    let mut protocols: Vec<String> = implementers.keys().cloned().collect();
+    protocols.sort();
+    let chunks: Vec<Vec<Edge>> = protocols
+        .par_iter()
+        .map(|protocol| dispatch_edges(protocol, &implementers, &methods, &nodes))
+        .collect();
     let mut edges = Vec::new();
-    for (protocol, impls) in implementers {
-        let Some(protocol_node) = nodes.get(protocol.as_str()) else {
-            continue;
-        };
-        if !declared(protocol_node) {
-            continue;
-        }
-        let Some(required) = methods.get(&protocol) else {
-            continue;
-        };
-        let gated: Vec<&String> = impls
-            .iter()
-            .filter(|id| nodes.get(id.as_str()).is_some_and(|node| declared(node)))
-            .collect();
-        if gated.is_empty() {
-            continue;
-        }
-        let score = match gated.len() {
-            1 => 0.85,
-            2 => 0.75,
-            _ => 0.65,
-        };
-        for implementer in gated {
-            let Some(owned) = methods.get(implementer) else {
-                continue;
-            };
-            let Some(impl_node) = nodes.get(implementer.as_str()) else {
-                continue;
-            };
-            for (name, declared_methods) in required {
-                let Some(candidates) = owned.get(name) else {
-                    continue;
-                };
-                if declared_methods.len() != 1 || candidates.len() != 1 {
-                    continue;
-                }
-                let Some(source) = declared_methods.iter().next() else {
-                    continue;
-                };
-                let Some(target) = candidates.iter().next() else {
-                    continue;
-                };
-                if source == target || !existing.insert((source.clone(), target.clone())) {
-                    continue;
-                }
-                edges.push(Edge {
-                    source: source.as_str().into(),
-                    target: target.as_str().into(),
-                    relation: "dispatches_to".into(),
-                    context: Some("call".to_owned()),
-                    confidence: Confidence::Inferred,
-                    confidence_score: Some(score),
-                    source_file: impl_node.source_file.clone(),
-                    source_location: impl_node.source_location.clone(),
-                    weight: Some(1.0),
-                    ..Edge::default()
-                });
+    for chunk in chunks {
+        for edge in chunk {
+            if existing.insert((edge.source.to_string(), edge.target.to_string())) {
+                edges.push(edge);
             }
         }
     }
     corpus.edges.extend(edges);
+}
+
+fn dispatch_edges(
+    protocol: &str,
+    implementers: &HashMap<String, HashSet<String>>,
+    methods: &HashMap<String, HashMap<String, HashSet<String>>>,
+    nodes: &HashMap<&str, &crate::schema::Node>,
+) -> Vec<Edge> {
+    let mut edges = Vec::new();
+    let Some(protocol_node) = nodes.get(protocol) else {
+        return edges;
+    };
+    if !declared(protocol_node) {
+        return edges;
+    }
+    let Some(required) = methods.get(protocol) else {
+        return edges;
+    };
+    let Some(impls) = implementers.get(protocol) else {
+        return edges;
+    };
+    let mut gated: Vec<&String> = impls
+        .iter()
+        .filter(|id| nodes.get(id.as_str()).is_some_and(|node| declared(node)))
+        .collect();
+    gated.sort();
+    if gated.is_empty() {
+        return edges;
+    }
+    let score = match gated.len() {
+        1 => 0.85,
+        2 => 0.75,
+        _ => 0.65,
+    };
+    let mut names: Vec<&String> = required.keys().collect();
+    names.sort();
+    for implementer in gated {
+        let Some(owned) = methods.get(implementer) else {
+            continue;
+        };
+        let Some(impl_node) = nodes.get(implementer.as_str()) else {
+            continue;
+        };
+        for name in &names {
+            let Some(declared_methods) = required.get(*name) else {
+                continue;
+            };
+            let Some(candidates) = owned.get(*name) else {
+                continue;
+            };
+            if declared_methods.len() != 1 || candidates.len() != 1 {
+                continue;
+            }
+            let Some(source) = declared_methods.iter().next() else {
+                continue;
+            };
+            let Some(target) = candidates.iter().next() else {
+                continue;
+            };
+            if source == target {
+                continue;
+            }
+            edges.push(Edge {
+                source: source.as_str().into(),
+                target: target.as_str().into(),
+                relation: "dispatches_to".into(),
+                context: Some("call".to_owned()),
+                confidence: Confidence::Inferred,
+                confidence_score: Some(score),
+                source_file: impl_node.source_file.clone(),
+                source_location: impl_node.source_location.clone(),
+                weight: Some(1.0),
+                ..Edge::default()
+            });
+        }
+    }
+    edges
 }
 
 fn declared(node: &crate::schema::Node) -> bool {

@@ -1,23 +1,47 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::ids::{file_stem, make_id};
 use crate::resolve::ts_parse::file_name;
 use crate::schema::FileExtraction;
 
-struct Lookup {
+pub(super) struct Lookup {
     nodes: HashMap<String, (String, String)>,
     folded: HashMap<(String, String), Vec<String>>,
     reexports: HashMap<String, Vec<String>>,
     named_reexports: std::collections::HashSet<(String, String)>,
 }
 
-thread_local! {
-    static LOOKUP: RefCell<Option<Lookup>> = const { RefCell::new(None) };
+static LOOKUP: std::sync::LazyLock<Mutex<HashMap<u64, Arc<Lookup>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn lookups() -> MutexGuard<'static, HashMap<u64, Arc<Lookup>>> {
+    match LOOKUP.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn generation() -> u64 {
+    crate::resolve::ts_parse::generation()
 }
 
 pub(super) fn clear_lookup() {
-    LOOKUP.with(|slot| *slot.borrow_mut() = None);
+    lookups().remove(&generation());
+}
+
+pub(super) fn snapshot(
+    corpus: &FileExtraction,
+    symbols: &HashMap<(String, String), String>,
+) -> Arc<Lookup> {
+    let generation = generation();
+    let mut lookups = lookups();
+    if let Some(found) = lookups.get(&generation) {
+        return found.clone();
+    }
+    let lookup = Arc::new(Lookup::new(corpus, symbols));
+    lookups.insert(generation, lookup.clone());
+    lookup
 }
 
 impl Lookup {
@@ -62,17 +86,12 @@ impl Lookup {
 }
 
 pub(super) fn lookup_export_seen(
+    lookup: &Lookup,
     symbols: &HashMap<(String, String), String>,
-    corpus: &FileExtraction,
     target: &str,
     name: &str,
     seen: &mut Vec<String>,
 ) -> Option<String> {
-    if LOOKUP.with(|slot| slot.borrow().is_none()) {
-        LOOKUP.with(|slot| {
-            *slot.borrow_mut() = Some(Lookup::new(corpus, symbols));
-        });
-    }
     if seen.iter().any(|item| item == target) || seen.len() > 12 {
         return None;
     }
@@ -82,50 +101,39 @@ pub(super) fn lookup_export_seen(
         return Some(id.clone());
     }
     let want = crate::ids::normalize_id(name);
-    let folded = LOOKUP.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .and_then(|lookup| {
-                lookup
-                    .folded
-                    .get(&(target.to_owned(), want.clone()))
-                    .cloned()
-            })
-            .unwrap_or_default()
-    });
+    let folded = lookup
+        .folded
+        .get(&(target.to_owned(), want))
+        .cloned()
+        .unwrap_or_default();
     if let [id] = folded.as_slice() {
         return Some(id.clone());
     }
     let file_id = make_id(&[&file_stem(target)]);
-    let targets = LOOKUP.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .and_then(|lookup| lookup.reexports.get(&file_id).cloned())
-            .unwrap_or_default()
-    });
+    let targets = lookup.reexports.get(&file_id).cloned().unwrap_or_default();
     for edge_target in targets {
-        let node = LOOKUP.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .and_then(|lookup| lookup.nodes.get(&edge_target).cloned())
-        });
-        let Some((label, source_file)) = node else {
+        let Some((label, source_file)) = lookup.nodes.get(&edge_target).cloned() else {
             continue;
         };
         if label.trim_end_matches("()") == name {
             return Some(edge_target);
         }
         let star = label == file_name(&source_file)
-            && !LOOKUP.with(|slot| {
-                slot.borrow().as_ref().is_some_and(|lookup| {
-                    lookup
-                        .named_reexports
-                        .contains(&(target.to_owned(), source_file.clone()))
-                })
-            });
-        if star && let Some(id) = lookup_export_seen(symbols, corpus, &source_file, name, seen) {
+            && !lookup
+                .named_reexports
+                .contains(&(target.to_owned(), source_file.clone()));
+        if star && let Some(id) = lookup_export_seen(lookup, symbols, &source_file, name, seen) {
             return Some(id);
         }
     }
     None
+}
+
+pub(super) fn folded_ids(lookup: &Lookup, target: &str, name: &str) -> Vec<String> {
+    let want = crate::ids::normalize_id(name);
+    lookup
+        .folded
+        .get(&(target.to_owned(), want))
+        .cloned()
+        .unwrap_or_default()
 }

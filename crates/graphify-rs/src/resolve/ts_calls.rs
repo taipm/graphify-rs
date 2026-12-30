@@ -2,8 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
-use crate::resolve::ts_call_index::{CallIndex, local_imports};
+use rayon::prelude::*;
+
+use crate::resolve::ts_call_index::{CallIndex, call_edge, import_index, imported, local_imports};
 use crate::schema::{Confidence, Edge, FileExtraction, RawCall};
 use crate::typescript::is_js_ts;
 
@@ -21,43 +24,55 @@ pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
     let index = CallIndex::new(corpus);
     let mut extra = Vec::new();
     let mut sites = CallSites::new(&corpus.edges);
-    for call in pending {
-        crate::resolve::ts_ops::bump(1);
-        if call.is_member_call {
-            corpus.raw_calls.push(call);
-            continue;
-        }
-        if call.indirect {
-            if let Some(edge) = resolve_indirect(&call, &by_name, &imports, corpus, &index) {
-                extra.push(edge);
+    let resolved: Vec<ResolvedCall> = pending
+        .par_iter()
+        .map(|call| {
+            crate::resolve::ts_ops::bump(1);
+            if call.is_member_call {
+                return ResolvedCall::Member(call.clone());
             }
-            continue;
-        }
-        if let Some(edge) = resolve_one(&call, &by_name, &imports, &locals, corpus, &index) {
-            let site = sites.find(&corpus.edges, &extra, &edge, &call.callee, &index);
-            if let Some((from_extra, index)) = site {
-                let previous = if from_extra {
-                    &mut extra[index]
+            if call.indirect {
+                return resolve_indirect(call, &by_name, &imports, corpus, &index)
+                    .map(ResolvedCall::Indirect)
+                    .unwrap_or(ResolvedCall::None);
+            }
+            resolve_one(call, &by_name, &imports, &locals, corpus, &index)
+                .map(|edge| ResolvedCall::Direct(call.callee.clone(), edge))
+                .unwrap_or(ResolvedCall::None)
+        })
+        .collect();
+    for item in resolved {
+        match item {
+            ResolvedCall::Member(call) => corpus.raw_calls.push(call),
+            ResolvedCall::Indirect(edge) => extra.push(edge),
+            ResolvedCall::Direct(callee, edge) => {
+                let site = sites.find(&corpus.edges, &extra, &edge, &callee, &index);
+                if let Some((from_extra, slot)) = site {
+                    let previous = if from_extra {
+                        &mut extra[slot]
+                    } else {
+                        &mut corpus.edges[slot]
+                    };
+                    previous.target.clone_from(&edge.target);
+                    crate::build::fold_evidence(
+                        previous,
+                        std::iter::once(crate::schema::Evidence {
+                            confidence: edge.confidence,
+                            confidence_score: edge.confidence_score,
+                            source_file: edge.source_file.to_string(),
+                            source_location: edge.source_location.clone(),
+                        }),
+                    );
                 } else {
-                    &mut corpus.edges[index]
-                };
-                previous.target.clone_from(&edge.target);
-                crate::build::fold_evidence(
-                    previous,
-                    std::iter::once(crate::schema::Evidence {
-                        confidence: edge.confidence,
-                        confidence_score: edge.confidence_score,
-                        source_file: edge.source_file.to_string(),
-                        source_location: edge.source_location.clone(),
-                    }),
-                );
-            } else {
-                sites.push_extra(extra.len(), &edge);
-                extra.push(edge);
+                    sites.push_extra(extra.len(), &edge);
+                    extra.push(edge);
+                }
             }
+            ResolvedCall::None => {}
         }
     }
     corpus.edges.extend(extra);
+    crate::resolve::ts_resolve_index::invalidate_edges();
     let direct: std::collections::HashMap<(String, String), String> = corpus
         .edges
         .iter()
@@ -99,18 +114,18 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
         .filter(|node| node.callable_class)
         .map(|node| node.id.to_string())
         .collect();
-    let functions: Vec<(String, String, String)> = corpus
-        .nodes
-        .iter()
-        .filter(|node| node.callable && !node.callable_class && !node.label.starts_with('.'))
-        .map(|node| {
-            (
-                node.source_file.to_string(),
-                crate::ids::normalize_id(node.label.trim_end_matches("()")),
-                node.id.to_string(),
-            )
-        })
-        .collect();
+    let mut functions: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for node in &corpus.nodes {
+        if node.callable && !node.callable_class && !node.label.starts_with('.') {
+            functions
+                .entry((
+                    node.source_file.to_string(),
+                    crate::ids::normalize_id(node.label.trim_end_matches("()")),
+                ))
+                .or_default()
+                .push(node.id.to_string());
+        }
+    }
     let type_files: HashMap<String, (String, String)> = corpus
         .nodes
         .iter()
@@ -125,6 +140,7 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
             )
         })
         .collect();
+    let index = crate::resolve::ts_resolve_index::current(corpus);
     for edge in &mut corpus.edges {
         crate::resolve::ts_ops::bump(1);
         if edge.relation.as_ref() != "calls" || !types.contains(edge.target.as_ref()) {
@@ -133,28 +149,26 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
         let Some((file, name)) = type_files.get(edge.target.as_ref()) else {
             continue;
         };
-        let type_label = corpus
-            .nodes
-            .iter()
-            .find(|node| node.id == edge.target)
-            .map(|node| node.label.to_string())
+        let type_label = index
+            .node(edge.target.as_ref())
+            .map(|node| node.label.clone())
             .unwrap_or_default();
         let matches: Vec<&String> = functions
-            .iter()
-            .filter(|(source, label, id)| {
-                source == file
-                    && label == name
-                    && corpus.nodes.iter().any(|node| {
-                        node.id.as_ref() == id.as_str()
-                            && node.label.trim_end_matches("()") != type_label
-                    })
+            .get(&(file.clone(), name.clone()))
+            .into_iter()
+            .flatten()
+            .filter(|id| {
+                crate::resolve::ts_ops::bump(1);
+                index
+                    .node(id)
+                    .is_some_and(|node| node.label.trim_end_matches("()") != type_label.as_ref())
             })
-            .map(|(_, _, id)| id)
             .collect();
         if let [id] = matches.as_slice() {
             edge.target = (*id).clone().into();
         }
     }
+    crate::resolve::ts_resolve_index::invalidate_edges();
 }
 
 fn attribute_underscore_callers(corpus: &mut FileExtraction) {
@@ -283,10 +297,17 @@ fn provisional_site(seen: &Edge, edge: &Edge, callee: &str, index: &CallIndex) -
         || index.file_nodes.contains(seen.target.as_ref())
 }
 
+enum ResolvedCall {
+    Member(RawCall),
+    Indirect(Edge),
+    Direct(Arc<str>, Edge),
+    None,
+}
+
 fn resolve_one(
     call: &RawCall,
     by_name: &HashMap<String, Vec<usize>>,
-    imports: &HashSet<(String, String)>,
+    imports: &HashMap<String, HashSet<String>>,
     locals: &HashMap<(String, String), String>,
     corpus: &FileExtraction,
     index: &CallIndex,
@@ -323,8 +344,7 @@ fn resolve_one(
         .iter()
         .copied()
         .filter(|node| {
-            node.source_file != call.source_file
-                && imports.contains(&(call.source_file.to_string(), node.id.to_string()))
+            node.source_file != call.source_file && imported(imports, &call.source_file, &node.id)
         })
         .collect();
     let imported: Vec<&crate::schema::Node> = if direct.is_empty() {
@@ -359,7 +379,7 @@ fn resolve_one(
 fn resolve_indirect(
     call: &RawCall,
     by_name: &HashMap<String, Vec<usize>>,
-    imports: &HashSet<(String, String)>,
+    imports: &HashMap<String, HashSet<String>>,
     corpus: &FileExtraction,
     index: &CallIndex,
 ) -> Option<Edge> {
@@ -407,7 +427,7 @@ fn resolve_indirect(
 fn pick_indirect<'a>(
     call: &RawCall,
     candidates: &[&'a crate::schema::Node],
-    imports: &HashSet<(String, String)>,
+    imports: &HashMap<String, HashSet<String>>,
     index: &CallIndex,
 ) -> Option<&'a crate::schema::Node> {
     if let [target] = candidates {
@@ -416,7 +436,7 @@ fn pick_indirect<'a>(
     let symbol: Vec<&crate::schema::Node> = candidates
         .iter()
         .copied()
-        .filter(|node| imports.contains(&(call.source_file.to_string(), node.id.to_string())))
+        .filter(|node| imported(imports, &call.source_file, &node.id))
         .collect();
     if let [target] = symbol.as_slice() {
         return Some(*target);
@@ -433,51 +453,23 @@ fn pick_indirect<'a>(
 }
 
 fn index_names(corpus: &FileExtraction) -> HashMap<String, Vec<usize>> {
+    let index = crate::resolve::ts_resolve_index::current(corpus);
     let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
-    for (index, node) in corpus.nodes.iter().enumerate() {
-        if !is_js_ts(&node.source_file) {
-            continue;
-        }
-        let name = node.label.trim_end_matches("()").trim_start_matches('.');
+    for (name, ids) in &index.by_name {
+        crate::resolve::ts_ops::bump(ids.len() as u64);
+        let name = name.trim_start_matches('.');
         if name.is_empty() {
             continue;
         }
-        by_name.entry(name.to_owned()).or_default().push(index);
+        for id in ids {
+            let Some(&slot) = index.node_slot.get(id) else {
+                continue;
+            };
+            if !is_js_ts(&corpus.nodes[slot].source_file) {
+                continue;
+            }
+            by_name.entry(name.to_owned()).or_default().push(slot);
+        }
     }
     by_name
-}
-
-fn import_index(corpus: &FileExtraction) -> HashSet<(String, String)> {
-    corpus
-        .edges
-        .iter()
-        .filter(|edge| {
-            edge.relation.as_ref() == "imports" || edge.relation.as_ref() == "re_exports"
-        })
-        .map(|edge| (edge.source_file.to_string(), edge.target.to_string()))
-        .collect()
-}
-
-fn call_edge(call: &RawCall, target: &str, confidence: Confidence) -> Edge {
-    Edge {
-        source: call.caller_nid.to_string().into(),
-        target: target.to_owned().into(),
-        relation: "calls".to_owned().into(),
-        context: Some(
-            call.context
-                .clone()
-                .filter(|context| context == "method")
-                .unwrap_or_else(|| "call".to_owned()),
-        ),
-        confidence,
-        confidence_score: Some(if confidence == Confidence::Inferred {
-            0.85
-        } else {
-            1.0
-        }),
-        source_file: call.source_file.to_string().into(),
-        source_location: call.source_location.clone(),
-        weight: Some(1.0),
-        ..Edge::default()
-    }
 }

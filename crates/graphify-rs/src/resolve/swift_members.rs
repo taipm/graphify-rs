@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use rayon::prelude::*;
+
 use crate::schema::{Confidence, Edge, FileExtraction};
 
 pub fn resolve(corpus: &mut FileExtraction) {
@@ -12,66 +14,19 @@ pub fn resolve(corpus: &mut FileExtraction) {
         .iter()
         .map(|edge| (edge.source.to_string(), edge.target.to_string()))
         .collect();
+    let owners = method_owners(corpus);
+    let resolved: Vec<Option<(String, String, Edge)>> = corpus
+        .raw_calls
+        .par_iter()
+        .map(|raw| member_edge(corpus, &index, &owners, raw))
+        .collect();
     let mut edges = Vec::new();
-    for raw in &corpus.raw_calls {
-        if !raw.is_member_call || !raw.source_file.ends_with(".swift") {
+    for item in resolved.into_iter().flatten() {
+        let (caller, target, edge) = item;
+        if !existing.insert((caller, target)) {
             continue;
         }
-        let Some(receiver) = raw.receiver.as_deref() else {
-            continue;
-        };
-        let qualified = receiver.chars().next().is_some_and(char::is_uppercase);
-        let type_name = if receiver == "self" {
-            let Some(owner) = self_owner(corpus, &raw.caller_nid) else {
-                continue;
-            };
-            owner
-        } else if qualified {
-            receiver.to_owned()
-        } else if let Some(found) = corpus
-            .swift_types
-            .get(&format!("{}\u{1f}{receiver}", raw.source_file))
-        {
-            found.clone()
-        } else {
-            continue;
-        };
-        if crate::builtins::LANGUAGE_GLOBALS.contains(&type_name.as_ref()) {
-            continue;
-        }
-        let definitions = index.scoped(&type_name, &raw.caller_nid);
-        let [type_id] = definitions.as_slice() else {
-            continue;
-        };
-        let method = index.member(type_id, &raw.callee);
-        if receiver == "self" && method.is_none() {
-            continue;
-        }
-        let (target, relation) = match method {
-            Some(method) => (method, "calls"),
-            None => (type_id.clone(), "references"),
-        };
-        if (target == raw.caller_nid.as_ref() && receiver != "self")
-            || !existing.insert((raw.caller_nid.to_string(), target.clone()))
-        {
-            continue;
-        }
-        edges.push(Edge {
-            source: raw.caller_nid.clone(),
-            target: target.into(),
-            relation: relation.into(),
-            context: Some("call".to_owned()),
-            confidence: if qualified {
-                Confidence::Extracted
-            } else {
-                Confidence::Inferred
-            },
-            confidence_score: Some(if qualified { 1.0 } else { 0.85 }),
-            source_file: raw.source_file.clone(),
-            source_location: raw.source_location.clone(),
-            weight: Some(1.0),
-            ..Edge::default()
-        });
+        edges.push(edge);
     }
     corpus.edges.extend(edges);
     promote_explicit_same_file(corpus);
@@ -80,6 +35,86 @@ pub fn resolve(corpus: &mut FileExtraction) {
     rewire_unique_types(corpus);
     drop_owner_constructor_calls(corpus);
     collapse_references(corpus);
+}
+
+fn method_owners(corpus: &FileExtraction) -> HashMap<String, String> {
+    let labels: HashMap<&str, &str> = corpus
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_ref(), node.label.as_ref()))
+        .collect();
+    let mut owners = HashMap::new();
+    for edge in &corpus.edges {
+        if edge.relation.as_ref() == "method" && !owners.contains_key(edge.target.as_ref()) {
+            owners.insert(
+                edge.target.to_string(),
+                labels
+                    .get(edge.source.as_ref())
+                    .copied()
+                    .unwrap_or("")
+                    .to_owned(),
+            );
+        }
+    }
+    owners
+}
+
+fn member_edge(
+    corpus: &FileExtraction,
+    index: &crate::resolve::swift_scope::TypeIndex,
+    owners: &HashMap<String, String>,
+    raw: &crate::schema::RawCall,
+) -> Option<(String, String, Edge)> {
+    if !raw.is_member_call || !raw.source_file.ends_with(".swift") {
+        return None;
+    }
+    let receiver = raw.receiver.as_deref()?;
+    let qualified = receiver.chars().next().is_some_and(char::is_uppercase);
+    let type_name = if receiver == "self" {
+        owners.get(raw.caller_nid.as_ref())?.clone()
+    } else if qualified {
+        receiver.to_owned()
+    } else {
+        corpus
+            .swift_types
+            .get(&format!("{}\u{1f}{receiver}", raw.source_file))?
+            .clone()
+    };
+    if crate::builtins::LANGUAGE_GLOBALS.contains(&type_name.as_ref()) {
+        return None;
+    }
+    let definitions = index.scoped(&type_name, &raw.caller_nid);
+    let [type_id] = definitions.as_slice() else {
+        return None;
+    };
+    let method = index.member(type_id, &raw.callee);
+    if receiver == "self" && method.is_none() {
+        return None;
+    }
+    let (target, relation) = match method {
+        Some(method) => (method, "calls"),
+        None => (type_id.clone(), "references"),
+    };
+    if target == raw.caller_nid.as_ref() && receiver != "self" {
+        return None;
+    }
+    let edge = Edge {
+        source: raw.caller_nid.clone(),
+        target: target.clone().into(),
+        relation: relation.into(),
+        context: Some("call".to_owned()),
+        confidence: if qualified {
+            Confidence::Extracted
+        } else {
+            Confidence::Inferred
+        },
+        confidence_score: Some(if qualified { 1.0 } else { 0.85 }),
+        source_file: raw.source_file.clone(),
+        source_location: raw.source_location.clone(),
+        weight: Some(1.0),
+        ..Edge::default()
+    };
+    Some((raw.caller_nid.to_string(), target, edge))
 }
 
 fn promote_explicit_same_file(corpus: &mut FileExtraction) {
@@ -163,42 +198,58 @@ fn resolve_bare(corpus: &mut FileExtraction) {
             )
         })
         .collect();
-    let mut edges = Vec::new();
-    for raw in &corpus.raw_calls {
-        if raw.is_member_call || !raw.source_file.ends_with(".swift") {
-            continue;
-        }
-        let target = self_owner(corpus, &raw.caller_nid)
-            .and_then(|owner| methods.get(&(owner, raw.callee.to_string())).cloned())
-            .or_else(|| {
-                functions
-                    .get(&(raw.source_file.to_string(), raw.callee.to_string()))
-                    .cloned()
-            });
-        let Some(target) = target else {
-            continue;
-        };
-        if corpus.edges.iter().any(|edge| {
-            edge.source == raw.caller_nid
-                && edge.target.as_ref() == target
-                && edge.relation.as_ref() == "calls"
-        }) {
-            continue;
-        }
-        edges.push(Edge {
-            source: raw.caller_nid.clone(),
-            target: target.into(),
-            relation: "calls".into(),
-            context: Some("call".to_owned()),
-            confidence: Confidence::Extracted,
-            confidence_score: Some(1.0),
-            source_file: raw.source_file.clone(),
-            source_location: raw.source_location.clone(),
-            weight: Some(1.0),
-            ..Edge::default()
-        });
+    let calls: HashSet<(String, String)> = corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation.as_ref() == "calls")
+        .map(|edge| (edge.source.to_string(), edge.target.to_string()))
+        .collect();
+    let owners = method_owners(corpus);
+    let resolved: Vec<Option<Edge>> = corpus
+        .raw_calls
+        .par_iter()
+        .map(|raw| bare_edge(raw, &owners, &methods, &functions, &calls))
+        .collect();
+    corpus.edges.extend(resolved.into_iter().flatten());
+}
+
+fn bare_edge(
+    raw: &crate::schema::RawCall,
+    owners: &HashMap<String, String>,
+    methods: &HashMap<(String, String), String>,
+    functions: &HashMap<(String, String), String>,
+    calls: &HashSet<(String, String)>,
+) -> Option<Edge> {
+    if raw.is_member_call || !raw.source_file.ends_with(".swift") {
+        return None;
     }
-    corpus.edges.extend(edges);
+    let target = owners
+        .get(raw.caller_nid.as_ref())
+        .and_then(|owner| {
+            methods
+                .get(&(owner.clone(), raw.callee.to_string()))
+                .cloned()
+        })
+        .or_else(|| {
+            functions
+                .get(&(raw.source_file.to_string(), raw.callee.to_string()))
+                .cloned()
+        })?;
+    if calls.contains(&(raw.caller_nid.to_string(), target.clone())) {
+        return None;
+    }
+    Some(Edge {
+        source: raw.caller_nid.clone(),
+        target: target.into(),
+        relation: "calls".into(),
+        context: Some("call".to_owned()),
+        confidence: Confidence::Extracted,
+        confidence_score: Some(1.0),
+        source_file: raw.source_file.clone(),
+        source_location: raw.source_location.clone(),
+        weight: Some(1.0),
+        ..Edge::default()
+    })
 }
 
 fn drop_unimported_stubs(corpus: &mut FileExtraction) {
@@ -328,19 +379,6 @@ fn rewire_unique_types(corpus: &mut FileExtraction) {
             edge.target = target.as_str().into();
         }
     }
-}
-
-fn self_owner(corpus: &FileExtraction, caller: &str) -> Option<String> {
-    corpus.edges.iter().find_map(|edge| {
-        (edge.relation.as_ref() == "method" && edge.target.as_ref() == caller).then(|| {
-            corpus
-                .nodes
-                .iter()
-                .find(|node| node.id == edge.source)
-                .map(|node| node.label.to_string())
-                .unwrap_or_default()
-        })
-    })
 }
 
 fn collapse_references(corpus: &mut FileExtraction) {

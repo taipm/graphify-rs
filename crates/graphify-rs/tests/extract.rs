@@ -129,6 +129,43 @@ fn output_is_identical_across_runs_and_thread_counts() {
 }
 
 #[test]
+fn typescript_output_is_identical_across_thread_counts() {
+    let parent = scratch("ts-deterministic");
+    let root = parent.join("repo");
+    for index in 0..24 {
+        put(
+            &root,
+            &format!("src/f{index}.ts"),
+            &format!(
+                "import {{ helper }} from './f{}'\nexport function helper() {{ return {index} }}\nexport function run() {{ return helper() }}\n",
+                (index + 1) % 24
+            ),
+        );
+    }
+    let outputs: Vec<Vec<u8>> = ["1", "2", "8"]
+        .iter()
+        .enumerate()
+        .map(|(run, threads)| {
+            let out = parent.join(format!("out{run}"));
+            let output = Command::new(env!("CARGO_BIN_EXE_graphify-rs"))
+                .arg("extract")
+                .arg(&root)
+                .arg("--out")
+                .arg(&out)
+                .arg("--experimental-ts")
+                .env("RAYON_NUM_THREADS", threads)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            fs::read(out.join("graph.json")).unwrap()
+        })
+        .collect();
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[1], outputs[2]);
+    fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
 fn existing_graph_is_replaced() {
     let parent = scratch("replace");
     let root = parent.join("repo");
