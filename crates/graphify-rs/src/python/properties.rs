@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use crate::python::Extractor;
-use crate::python::typing::{local_types, self_attribute, self_attribute_types};
+use crate::python::typing::{local_types, self_attribute_types};
 use crate::schema::RawCall;
 use crate::syntax::{children, field_text, line, text};
 
@@ -14,15 +14,19 @@ pub fn extract(file: &Extractor) -> Vec<RawCall> {
     let mut types: HashMap<String, HashMap<&str, crate::python::typing::LocalType>> =
         HashMap::new();
     for (caller, body) in &file.bodies {
+        let method = file.method_owner(caller).is_some();
+        if !method && !reads_attribute(*body) {
+            continue;
+        }
         let function = file.function_node(caller).unwrap_or(*body);
         let locals = local_types(function, file.source);
-        types.insert((*caller).to_owned(), locals.clone());
         if let Some(owner) = file.method_owner(caller) {
             let assigned = fields.entry(owner).or_default();
             for (attribute, _) in self_attribute_types(*body, file.source, &locals) {
                 assigned.insert(attribute);
             }
         }
+        types.insert((*caller).to_owned(), locals);
     }
     let mut raw_calls = Vec::new();
     for (caller, body) in &file.bodies {
@@ -52,8 +56,22 @@ fn walk<'t>(
     if node.kind() == "attribute" && !is_call(node) && !is_store(node) {
         record(node, caller, owner, assigned, locals, file, raw_calls);
     }
-    for child in children(node) {
-        walk(child, caller, owner, assigned, locals, file, raw_calls);
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        loop {
+            walk(
+                cursor.node(),
+                caller,
+                owner,
+                assigned,
+                locals,
+                file,
+                raw_calls,
+            );
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
     }
 }
 
@@ -87,8 +105,6 @@ fn record<'t>(
             receiver = Some(name.to_owned());
             receiver_type = Some(class.to_owned());
         }
-    } else if let Some(field) = self_attribute(object, file.source) {
-        let _ = field;
     }
     if receiver.is_none() {
         return;
@@ -104,6 +120,22 @@ fn record<'t>(
         source_location: Some(format!("L{}", line(node))),
         ..RawCall::default()
     });
+}
+
+fn reads_attribute(node: Node) -> bool {
+    if matches!(
+        node.kind(),
+        "function_definition" | "class_definition" | "lambda"
+    ) {
+        return false;
+    }
+    if node.kind() == "attribute" && !is_call(node) && !is_store(node) {
+        let object = node.child_by_field_name("object");
+        if object.is_some_and(|object| object.kind() == "identifier") {
+            return true;
+        }
+    }
+    children(node).into_iter().any(reads_attribute)
 }
 
 fn is_call(node: Node) -> bool {

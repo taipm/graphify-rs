@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const GRAPHIFY_VERSION: &str = "0.9.137";
+/// Increment when the facts stored in an extraction cache record change.
+pub const CACHE_FACTS_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -232,6 +234,37 @@ pub struct FileExtraction {
     pub swift_types: std::collections::HashMap<String, String>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub swift_factories: std::collections::HashMap<String, (String, String)>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub python_uses: std::collections::HashMap<String, PythonUseFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PythonUseFacts {
+    pub imports: Vec<UseImport>,
+    pub defs: Vec<UseDef>,
+    pub names: Vec<UseName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseImport {
+    pub module: String,
+    pub imported: String,
+    pub local: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseDef {
+    pub name: String,
+    pub line: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseName {
+    pub name: String,
+    pub start: usize,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

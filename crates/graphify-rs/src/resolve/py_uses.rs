@@ -1,61 +1,116 @@
 // Ported from graphify/extractors/resolution.py:4870-5071
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::collections::HashMap;
 use std::path::Path;
 
-use tree_sitter::{Node, Parser};
+use rayon::prelude::*;
 
-use crate::grammars::Grammar;
-use crate::schema::{Confidence, Edge, FileExtraction};
-use crate::syntax::{children, text};
+use crate::schema::{Confidence, Edge, FileExtraction, PythonUseFacts};
 
-pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
-    let files: HashSet<String> = corpus
-        .nodes
-        .iter()
-        .filter(|node| is_python(&node.source_file))
-        .map(|node| node.source_file.clone())
+pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
+    let index = Index::build(corpus);
+    let owners = owner_index(corpus);
+    let mut paths: Vec<String> = corpus.python_uses.keys().cloned().collect();
+    paths.sort();
+    let extra: Vec<Edge> = paths
+        .par_iter()
+        .filter_map(|path| corpus.python_uses.get(path).map(|facts| (path, facts)))
+        .flat_map(|(path, facts)| file_uses(path, facts, &index, &owners))
         .collect();
-    let mut extra = Vec::new();
-    for path in files {
-        extra.extend(file_uses(root, &path, corpus));
-    }
     corpus.edges.extend(extra);
+    corpus.python_uses.clear();
 }
 
-fn file_uses(root: &Path, path: &str, corpus: &FileExtraction) -> Vec<Edge> {
-    let Ok(source) = fs::read_to_string(root.join(path)) else {
-        return Vec::new();
-    };
-    let padded;
-    let source = if source.is_empty() || source.ends_with('\n') {
-        source.as_str()
-    } else {
-        padded = format!("{source}\n");
-        padded.as_str()
-    };
-    let mut parser = Parser::new();
-    if parser.set_language(&Grammar::Python.into()).is_err() {
-        return Vec::new();
+fn owner_index(corpus: &FileExtraction) -> HashMap<String, HashMap<(String, String), String>> {
+    let mut owners: HashMap<String, HashMap<(String, String), String>> = HashMap::new();
+    for node in &corpus.nodes {
+        if node.source_file.is_empty() {
+            continue;
+        }
+        owners.entry(node.source_file.clone()).or_default().insert(
+            (
+                node.label
+                    .trim_end_matches("()")
+                    .trim_start_matches('.')
+                    .to_owned(),
+                node.source_location.clone().unwrap_or_default(),
+            ),
+            node.id.clone(),
+        );
     }
-    let Some(tree) = parser.parse(source, None) else {
-        return Vec::new();
-    };
-    let targets = import_targets(path, corpus, tree.root_node(), source);
+    owners
+}
+
+struct Index {
+    by_stem: HashMap<String, HashMap<String, String>>,
+    bare: HashMap<String, String>,
+    suffix: HashMap<String, Vec<String>>,
+}
+
+impl Index {
+    fn build(corpus: &FileExtraction) -> Self {
+        let mut by_stem: HashMap<String, HashMap<String, String>> = HashMap::new();
+        let mut bare: HashMap<String, String> = HashMap::new();
+        for node in &corpus.nodes {
+            if node.source_file.is_empty()
+                || node.label.ends_with(')')
+                || node.label.ends_with(".py")
+                || node.label.starts_with('_')
+                || node.file_type == crate::schema::FileType::Rationale
+            {
+                continue;
+            }
+            let stem = crate::ids::file_stem(&node.source_file);
+            by_stem
+                .entry(stem.clone())
+                .or_default()
+                .insert(node.label.clone(), node.id.clone());
+            let file_stem = node
+                .source_file
+                .rsplit('/')
+                .next()
+                .unwrap_or(&node.source_file)
+                .trim_end_matches(".pyi")
+                .trim_end_matches(".py");
+            bare.entry(file_stem.to_owned()).or_insert(stem);
+        }
+        let mut suffix: HashMap<String, Vec<String>> = HashMap::new();
+        for stem in by_stem.keys() {
+            for (index, _) in stem.match_indices('/') {
+                suffix
+                    .entry(stem[index + 1..].to_owned())
+                    .or_default()
+                    .push(stem.clone());
+            }
+        }
+        Self {
+            by_stem,
+            bare,
+            suffix,
+        }
+    }
+}
+
+fn file_uses(
+    path: &str,
+    facts: &PythonUseFacts,
+    index: &Index,
+    owners: &HashMap<String, HashMap<(String, String), String>>,
+) -> Vec<Edge> {
+    let targets = import_targets(path, facts, index);
     if targets.is_empty() {
         return Vec::new();
     }
-    let owners = owners(tree.root_node(), source, path, corpus);
+    let owners = mapped_owners(path, facts, owners);
     let mut first: HashMap<(String, String), usize> = HashMap::new();
-    collect(
-        tree.root_node(),
-        source,
-        &targets,
-        &owners,
-        &mut first,
-        false,
-    );
+    for name in &facts.names {
+        if let Some(target) = targets.get(&name.name)
+            && let Some(owner) = owner_of(name.start, &owners)
+            && owner != *target
+        {
+            first.entry((owner, target.clone())).or_insert(name.line);
+        }
+    }
     first
         .into_iter()
         .filter(|((_, target), _)| !target.is_empty())
@@ -73,96 +128,27 @@ fn file_uses(root: &Path, path: &str, corpus: &FileExtraction) -> Vec<Edge> {
         .collect()
 }
 
-fn import_targets(
-    path: &str,
-    corpus: &FileExtraction,
-    root: Node,
-    source: &str,
-) -> HashMap<String, String> {
-    let mut by_stem: HashMap<String, HashMap<String, String>> = HashMap::new();
-    let mut bare: HashMap<String, String> = HashMap::new();
-    for node in &corpus.nodes {
-        if node.source_file.is_empty()
-            || node.label.ends_with(')')
-            || node.label.ends_with(".py")
-            || node.label.starts_with('_')
-            || node.file_type == crate::schema::FileType::Rationale
-        {
-            continue;
-        }
-        let stem = crate::ids::file_stem(&node.source_file);
-        by_stem
-            .entry(stem.clone())
-            .or_default()
-            .insert(node.label.clone(), node.id.clone());
-        let file_stem = node
-            .source_file
-            .rsplit('/')
-            .next()
-            .unwrap_or(&node.source_file)
-            .trim_end_matches(".pyi")
-            .trim_end_matches(".py");
-        bare.entry(file_stem.to_owned()).or_insert(stem);
-    }
-    let mut suffix: HashMap<String, Vec<String>> = HashMap::new();
-    for stem in by_stem.keys() {
-        for (index, _) in stem.match_indices('/') {
-            suffix
-                .entry(stem[index + 1..].to_owned())
-                .or_default()
-                .push(stem.clone());
-        }
-    }
+fn import_targets(path: &str, facts: &PythonUseFacts, index: &Index) -> HashMap<String, String> {
     let mut targets = HashMap::new();
-    collect_imports(root, source, path, &by_stem, &bare, &suffix, &mut targets);
-    targets
-}
-
-fn collect_imports(
-    node: Node,
-    source: &str,
-    path: &str,
-    by_stem: &HashMap<String, HashMap<String, String>>,
-    bare: &HashMap<String, String>,
-    suffix: &HashMap<String, Vec<String>>,
-    targets: &mut HashMap<String, String>,
-) {
-    if node.kind() == "import_from_statement"
-        && let Some(module) = node.child_by_field_name("module_name")
-    {
-        let raw = text(module, source);
-        if let Some(stem) = resolve_stem(raw, path, by_stem, bare, suffix) {
-            for child in children(node) {
-                let (imported, local) = match child.kind() {
-                    "dotted_name" | "identifier" => {
-                        let name = text(child, source);
-                        (name, name)
-                    }
-                    "aliased_import" => {
-                        let imported = child
-                            .child_by_field_name("name")
-                            .map(|name| text(name, source))
-                            .unwrap_or("");
-                        let local = child
-                            .child_by_field_name("alias")
-                            .map(|alias| text(alias, source))
-                            .unwrap_or(imported);
-                        (imported, local)
-                    }
-                    _ => continue,
-                };
-                if imported.is_empty() {
-                    continue;
-                }
-                if let Some(id) = by_stem.get(&stem).and_then(|names| names.get(imported)) {
-                    targets.insert(local.to_owned(), id.clone());
-                }
-            }
+    for import in &facts.imports {
+        let Some(stem) = resolve_stem(
+            &import.module,
+            path,
+            &index.by_stem,
+            &index.bare,
+            &index.suffix,
+        ) else {
+            continue;
+        };
+        if let Some(id) = index
+            .by_stem
+            .get(&stem)
+            .and_then(|names| names.get(&import.imported))
+        {
+            targets.insert(import.local.clone(), id.clone());
         }
     }
-    for child in children(node) {
-        collect_imports(child, source, path, by_stem, bare, suffix, targets);
-    }
+    targets
 }
 
 fn resolve_stem(
@@ -207,75 +193,23 @@ fn resolve_stem(
         .filter(|stem| by_stem.contains_key(stem))
 }
 
-fn owners(
-    root: Node,
-    source: &str,
+fn mapped_owners(
     path: &str,
-    corpus: &FileExtraction,
+    facts: &PythonUseFacts,
+    owners: &HashMap<String, HashMap<(String, String), String>>,
 ) -> Vec<(usize, usize, String)> {
-    let mut mapped = Vec::new();
-    let ids: HashMap<(&str, &str), &str> = corpus
-        .nodes
+    let empty = HashMap::new();
+    let ids = owners.get(path).unwrap_or(&empty);
+    let mut mapped: Vec<(usize, usize, String)> = facts
+        .defs
         .iter()
-        .filter(|node| node.source_file == path)
-        .map(|node| {
-            (
-                (
-                    node.label.trim_end_matches("()").trim_start_matches('.'),
-                    node.source_location.as_deref().unwrap_or(""),
-                ),
-                node.id.as_str(),
-            )
+        .filter_map(|def| {
+            ids.get(&(def.name.clone(), def.line.clone()))
+                .map(|id| (def.start, def.end, id.clone()))
         })
         .collect();
-    walk_defs(root, source, &ids, &mut mapped);
     mapped.sort_by_key(|item| item.0);
     mapped
-}
-
-fn walk_defs(
-    node: Node,
-    source: &str,
-    ids: &HashMap<(&str, &str), &str>,
-    mapped: &mut Vec<(usize, usize, String)>,
-) {
-    if matches!(node.kind(), "function_definition" | "class_definition")
-        && let Some(name) = node.child_by_field_name("name")
-    {
-        let line = format!("L{}", name.start_position().row + 1);
-        if let Some(id) = ids.get(&(text(name, source), line.as_str())) {
-            mapped.push((node.start_byte(), node.end_byte(), (*id).to_owned()));
-        }
-    }
-    for child in children(node) {
-        walk_defs(child, source, ids, mapped);
-    }
-}
-
-fn collect(
-    node: Node,
-    source: &str,
-    targets: &HashMap<String, String>,
-    owners: &[(usize, usize, String)],
-    first: &mut HashMap<(String, String), usize>,
-    in_import: bool,
-) {
-    let in_import =
-        in_import || matches!(node.kind(), "import_statement" | "import_from_statement");
-    if node.kind() == "identifier" && !in_import {
-        let name = text(node, source);
-        if let Some(target) = targets.get(name)
-            && let Some(owner) = owner_of(node.start_byte(), owners)
-            && owner != *target
-        {
-            first
-                .entry((owner, target.clone()))
-                .or_insert(node.start_position().row + 1);
-        }
-    }
-    for child in children(node) {
-        collect(child, source, targets, owners, first, in_import);
-    }
 }
 
 fn owner_of(start: usize, owners: &[(usize, usize, String)]) -> Option<String> {
@@ -296,8 +230,4 @@ fn outermost(start: usize, owners: &[(usize, usize, String)], inner: &str) -> Op
         }
     }
     Some(chosen)
-}
-
-fn is_python(path: &str) -> bool {
-    path.ends_with(".py") || path.ends_with(".pyi")
 }

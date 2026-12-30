@@ -18,10 +18,10 @@ mod shadow;
 mod types;
 mod typing;
 mod unresolved;
+mod use_facts;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-
 use tree_sitter::{Node, Parser};
 
 use crate::grammars::Grammar;
@@ -40,11 +40,15 @@ fn sha1_hex(text: &str) -> String {
         .collect()
 }
 
+thread_local! {
+    static PYTHON_PARSER: std::cell::RefCell<Parser> = std::cell::RefCell::new({
+        let mut parser = Parser::new();
+        let _ = parser.set_language(&Grammar::Python.into());
+        parser
+    });
+}
+
 pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, String> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&Grammar::Python.into())
-        .map_err(|error| error.to_string())?;
     let padded;
     let source = if source.is_empty() || source.ends_with('\n') {
         source
@@ -52,13 +56,16 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
         padded = format!("{source}\n");
         padded.as_str()
     };
-    let tree = parser
-        .parse(source, None)
+    let tree = PYTHON_PARSER
+        .with(|parser| parser.borrow_mut().parse(source, None))
         .ok_or_else(|| "the parser returned no syntax tree".to_owned())?;
     let tree_root = tree.root_node();
+    let uses = use_facts::collect(tree_root, source);
     let mut extractor = Extractor::new(root, path, source, tree_root);
     extractor.walk(tree_root, None);
     extractor.record_aliases();
+    extractor.index_labels();
+    extractor.index_functions();
     let (call_edges, mut raw_calls) = calls::extract(&extractor);
     let (indirect_edges, indirect_raw) = indirect::extract(&extractor, &call_edges, &raw_calls);
     raw_calls.extend(indirect_raw);
@@ -77,11 +84,14 @@ pub fn extract(root: &Path, path: &str, source: &str) -> Result<FileExtraction, 
     if !unresolved.is_empty() {
         python_unresolved.insert(path.to_owned(), unresolved);
     }
+    let mut python_uses = std::collections::HashMap::new();
+    python_uses.insert(path.to_owned(), uses);
     Ok(FileExtraction {
         nodes,
         edges,
         raw_calls,
         python_unresolved,
+        python_uses,
         ..FileExtraction::default()
     })
 }
@@ -108,8 +118,13 @@ pub(super) struct Extractor<'t> {
     pub(super) lexical: HashMap<String, HashMap<String, String>>,
     pub(super) scope_parents: HashMap<String, String>,
     pub(super) bodies: Vec<(String, Node<'t>)>,
-    functions: HashMap<String, Node<'t>>,
+    pub(super) functions: HashMap<String, Node<'t>>,
+    nested_labels: HashMap<String, String>,
+    method_owners: HashMap<String, String>,
+    import_bindings: HashMap<String, (String, String, bool)>,
     pub(super) aliases: HashMap<String, String>,
+    local_cache: std::cell::RefCell<HashMap<String, HashSet<String>>>,
+    scope_cache: std::cell::RefCell<crate::python::scope::ScopeCache>,
 }
 
 impl<'t> Extractor<'t> {
@@ -139,7 +154,12 @@ impl<'t> Extractor<'t> {
             scope_parents: HashMap::new(),
             bodies: Vec::new(),
             functions: HashMap::new(),
+            nested_labels: HashMap::new(),
+            method_owners: HashMap::new(),
+            import_bindings: HashMap::new(),
             aliases: HashMap::new(),
+            local_cache: std::cell::RefCell::new(HashMap::new()),
+            scope_cache: std::cell::RefCell::new(crate::python::scope::ScopeCache::default()),
         };
         let name = path.rsplit('/').next().unwrap_or(path);
         extractor.add_node(&file_id, name, 1);
@@ -238,17 +258,10 @@ impl<'t> Extractor<'t> {
 
     pub(super) fn stamp_raw(&self, written: &str, raw: &mut crate::schema::RawCall) {
         raw.python_local = Some(written.to_owned());
-        if let Some((imported, file, body)) = self.edges.iter().find_map(|edge| {
-            let import = edge.python_import.as_ref()?;
-            let file = import.target_file.clone()?;
-            import.bindings.iter().find_map(|(imported, local)| {
-                (local == written)
-                    .then(|| (imported.clone(), file.clone(), edge.python_body_import))
-            })
-        }) {
-            raw.callee = imported;
+        if let Some((imported, file, body)) = self.import_bindings.get(written) {
+            raw.callee = imported.clone();
             if !body {
-                raw.python_import_file = Some(file);
+                raw.python_import_file = Some(file.clone());
             }
         }
     }
@@ -298,11 +311,95 @@ impl<'t> Extractor<'t> {
         }
     }
 
+    /// File-wide bare-name map. Module-level definitions win; otherwise the first
+    /// nested definition with that label, matching `label_to_nid` in the extractor.
+    pub(super) fn file_label(&self, name: &str) -> Option<String> {
+        if let Some(id) = self.free.get(name) {
+            return Some(id.clone());
+        }
+        if let Some(id) = self.classes.get(name) {
+            return Some(id.clone());
+        }
+        self.nested_labels.get(name).cloned()
+    }
+
+    fn index_functions(&mut self) {
+        for ((owner, _), method) in &self.methods {
+            self.method_owners
+                .entry(method.clone())
+                .or_insert_with(|| owner.clone());
+        }
+        for edge in &self.edges {
+            let Some(import) = &edge.python_import else {
+                continue;
+            };
+            let Some(file) = import.target_file.clone() else {
+                continue;
+            };
+            for (imported, local) in &import.bindings {
+                self.import_bindings
+                    .entry(local.clone())
+                    .or_insert_with(|| (imported.clone(), file.clone(), edge.python_body_import));
+            }
+        }
+        for (id, body) in &self.bodies {
+            if let Some(function) = body.parent() {
+                self.functions.entry(id.clone()).or_insert(function);
+            }
+        }
+    }
+
+    fn index_labels(&mut self) {
+        for node in &self.nodes {
+            if !self.scope_parents.contains_key(&node.id) {
+                continue;
+            }
+            let label = node
+                .label
+                .trim_end_matches("()")
+                .trim_start_matches('.')
+                .to_owned();
+            self.nested_labels
+                .entry(label)
+                .or_insert_with(|| node.id.clone());
+        }
+    }
+
     pub(super) fn method_owner(&self, method: &str) -> Option<&str> {
-        self.methods
-            .iter()
-            .find(|(_, id)| id.as_str() == method)
-            .map(|((owner, _), _)| owner.as_str())
+        self.method_owners.get(method).map(String::as_str)
+    }
+
+    pub(super) fn is_local(&self, caller: &str, name: &str) -> bool {
+        if !self.local_cache.borrow().contains_key(caller) {
+            let mut locals: HashSet<String> = self
+                .function_node(caller)
+                .map(|node| {
+                    crate::python::scope::local_names(
+                        node,
+                        self.source,
+                        crate::python::scope::ComprehensionTargets::Exclude,
+                    )
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            locals.extend(crate::python::scope::enclosing_locals(
+                caller,
+                self.source,
+                |id| self.function_node(id),
+                &self.scope_parents,
+                &self.lexical,
+                &mut self.scope_cache.borrow_mut(),
+            ));
+            self.local_cache
+                .borrow_mut()
+                .insert(caller.to_owned(), locals);
+        }
+        self.local_cache
+            .borrow()
+            .get(caller)
+            .is_some_and(|locals| locals.contains(name))
     }
 
     pub(super) fn function_node(&self, id: &str) -> Option<Node<'t>> {

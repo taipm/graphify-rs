@@ -13,12 +13,6 @@ const NAMESPACE_MUTATORS: [&str; 7] = [
     "exec", "eval", "globals", "locals", "vars", "setattr", "delattr",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImportRoot {
-    Module,
-    Package,
-}
-
 #[derive(Debug, Default)]
 struct ScopeFacts<'t> {
     bound: Names<'t>,
@@ -45,14 +39,20 @@ impl<'t> ReceiverGuard<'t> {
         }
     }
 
-    pub fn is_import(&mut self, node: Node<'t>, receiver: &str, root: ImportRoot) -> bool {
-        self.names_the_module_binding(node, receiver, |facts| {
+    pub fn import_kind(&mut self, node: Node<'t>, receiver: &str) -> (bool, bool) {
+        let module = std::cell::Cell::new(false);
+        let package = std::cell::Cell::new(false);
+        let named = self.names_the_module_binding(node, receiver, |facts| {
             let imports = facts.plain_imports.get(receiver).copied().unwrap_or(0);
-            match root {
-                ImportRoot::Module => imports == 1,
-                ImportRoot::Package => imports > 0,
-            }
-        })
+            module.set(imports == 1);
+            package.set(imports > 0);
+            module.get() || package.get()
+        });
+        if named {
+            (module.get(), package.get())
+        } else {
+            (false, false)
+        }
     }
 
     fn is_proven(&mut self, node: Node<'t>, name: &str) -> bool {
@@ -262,13 +262,13 @@ fn rebinds_dynamically(root: Node, source: &str) -> bool {
 #[derive(Debug)]
 struct ModuleInstance<'t> {
     class: &'t str,
-    guard: ReceiverGuard<'t>,
+    proven: HashMap<&'t str, HashSet<usize>>,
 }
 
 /// Module-level names bound once to a constructor call, such as `client = Client()`.
-#[derive(Debug, Default)]
 pub struct ModuleInstances<'t> {
     by_name: HashMap<&'t str, ModuleInstance<'t>>,
+    guard: ReceiverGuard<'t>,
 }
 
 impl<'t> ModuleInstances<'t> {
@@ -303,6 +303,7 @@ impl<'t> ModuleInstances<'t> {
         }
 
         let mut by_name = HashMap::new();
+        let mut guard = ReceiverGuard::new(root, source);
         for assignment in assignments {
             let Some((receiver, constructor)) = constructed(assignment, source) else {
                 continue;
@@ -320,21 +321,19 @@ impl<'t> ModuleInstances<'t> {
                 .or_default()
                 .insert(declaration.id());
             proven.entry(receiver).or_default().insert(assignment.id());
-            let mut guard = ReceiverGuard::new(root, source);
-            guard.proven = Some(proven);
+            guard.proven = Some(proven.clone());
             if guard.is_proven(assignment, constructor) && guard.is_proven(assignment, receiver) {
-                by_name.insert(receiver, ModuleInstance { class, guard });
+                by_name.insert(receiver, ModuleInstance { class, proven });
             }
         }
-        Self { by_name }
+        Self { by_name, guard }
     }
 
     pub fn class_of(&mut self, node: Node<'t>, name: &str) -> Option<&'t str> {
-        let instance = self.by_name.get_mut(name)?;
-        instance
-            .guard
-            .is_proven(node, name)
-            .then_some(instance.class)
+        let instance = self.by_name.get(name)?;
+        let class = instance.class;
+        self.guard.proven = Some(instance.proven.clone());
+        self.guard.is_proven(node, name).then_some(class)
     }
 }
 

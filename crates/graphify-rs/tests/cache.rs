@@ -240,3 +240,51 @@ fn deleted_file_nodes_disappear() {
     assert_eq!(updated, fresh);
     fs::remove_dir_all(parent).unwrap();
 }
+
+#[test]
+fn update_rebuilds_a_cache_written_before_python_uses() {
+    let parent = scratch("cache-old-python-uses");
+    let root = parent.join("repo");
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/python_inferred/uses"),
+        &root,
+    );
+    let warm_out = parent.join("warm");
+    extract(&root, &warm_out);
+
+    let cache_root = warm_out.join("cache").join("graphify-rs");
+    let current = fs::read_dir(&cache_root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let old = cache_root.join("v1-0.9.137-r2-rust-0.24.2-python-0.25.0-swift-0.7.6");
+    fs::rename(&current, &old).unwrap();
+    for entry in fs::read_dir(&old).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        record["extraction"]
+            .as_object_mut()
+            .unwrap()
+            .remove("python_uses");
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    }
+
+    let updated = update(&root, &warm_out);
+    let fresh = extract(&root, &parent.join("fresh"));
+    assert_eq!(updated, fresh);
+    let graph: Value = serde_json::from_slice(&updated).unwrap();
+    assert!(
+        graph["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| edge["relation"] == "uses"),
+        "the uses fixture must emit a uses edge"
+    );
+    fs::remove_dir_all(parent).unwrap();
+}

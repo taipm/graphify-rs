@@ -6,12 +6,11 @@ use tree_sitter::Node;
 
 use crate::python::Extractor;
 use crate::python::names::BUILTIN_NAMES;
-use crate::python::receiver::{ImportRoot, ModuleInstances, ReceiverGuard};
-use crate::python::scope::{ComprehensionTargets, enclosing_locals, local_names};
+use crate::python::receiver::{ModuleInstances, ReceiverGuard};
 use crate::python::shadow::Scopes;
-use crate::python::typing::{class_ref, local_types, self_attribute_types};
+use crate::python::typing::{class_ref, local_types};
 use crate::schema::{Confidence, Edge, RawCall};
-use crate::syntax::{children, field_text, line, text};
+use crate::syntax::{field_text, line, text};
 
 pub fn extract(file: &Extractor) -> (Vec<Edge>, Vec<RawCall>) {
     let mut walker = CallWalker::new(file);
@@ -23,7 +22,6 @@ pub fn extract(file: &Extractor) -> (Vec<Edge>, Vec<RawCall>) {
 
 struct CallWalker<'e, 't> {
     file: &'e Extractor<'t>,
-    locals: HashMap<String, HashSet<String>>,
     types: HashMap<String, HashMap<&'t str, crate::python::typing::LocalType<'t>>>,
     scopes: Scopes<'t>,
     guard: ReceiverGuard<'t>,
@@ -31,13 +29,13 @@ struct CallWalker<'e, 't> {
     edges: Vec<Edge>,
     raw_calls: Vec<RawCall>,
     seen: HashSet<(String, String)>,
+    parameters: HashMap<(String, String), bool>,
 }
 
 impl<'e, 't> CallWalker<'e, 't> {
     fn new(file: &'e Extractor<'t>) -> Self {
         Self {
             file,
-            locals: HashMap::new(),
             types: HashMap::new(),
             scopes: Scopes::new(file.tree_root, file.source),
             guard: ReceiverGuard::new(file.tree_root, file.source),
@@ -45,6 +43,7 @@ impl<'e, 't> CallWalker<'e, 't> {
             edges: Vec::new(),
             raw_calls: Vec::new(),
             seen: HashSet::new(),
+            parameters: HashMap::new(),
         }
     }
 
@@ -52,16 +51,17 @@ impl<'e, 't> CallWalker<'e, 't> {
         if node.kind() == "function_definition" {
             return;
         }
-        if node.kind() == "block" || node.kind() == "module" {
-            let locals = self.types(caller);
-            let _ = self_attribute_types(node, self.file.source, &locals);
-        }
         if node.kind() == "call" {
             self.call(node, caller);
-            self.indirect_args(node, caller);
         }
-        for child in children(node) {
-            self.walk(child, caller);
+        let mut cursor = node.walk();
+        if cursor.goto_first_child() {
+            loop {
+                self.walk(cursor.node(), caller);
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
         }
     }
 
@@ -74,15 +74,22 @@ impl<'e, 't> CallWalker<'e, 't> {
             "identifier" => {
                 let written = text(function, self.file.source);
                 let callee = self.file.imported_name(written);
-                if BUILTIN_NAMES.contains(&callee) {
+                if BUILTIN_NAMES.binary_search(&callee).is_ok() {
                     return;
                 }
-                if self.locals(caller).contains(written) {
+                // A bare call through a parameter, including one captured from
+                // an enclosing function, has an unknown target. Neither the
+                // same-file label map nor cross-file lookup may name one
+                // (engine.py:16861-16878).
+                if self.parameter_call(node, caller, written) {
                     return;
                 }
+                // A nested function whose label is unique in the file still
+                // binds. An assigned local only drops the call when that
+                // lookup finds nothing (engine.py:17116-17323).
                 if let Some(target) = self.lookup(caller, callee) {
                     self.emit(caller, &target, line);
-                } else {
+                } else if !self.is_local(caller, written) {
                     let mut raw = RawCall {
                         caller_nid: caller.to_owned(),
                         callee: written.to_owned(),
@@ -117,12 +124,7 @@ impl<'e, 't> CallWalker<'e, 't> {
                     self.emit(caller, &target, line);
                     return;
                 }
-                let receiver_type = receiver.and_then(|name| {
-                    self.types(caller)
-                        .get(name)
-                        .and_then(|local| local.class())
-                        .map(str::to_owned)
-                });
+                let receiver_type = receiver.and_then(|name| self.local_class(caller, name));
                 if let Some(class) = receiver_type.as_deref()
                     && let Some(target) = self.method_of_class(class, callee)
                 {
@@ -135,22 +137,13 @@ impl<'e, 't> CallWalker<'e, 't> {
                     return;
                 }
                 let local = receiver.is_some_and(|name| {
-                    self.locals(caller).contains(name)
+                    self.is_local(caller, name)
                         || self.scopes.is_bound_locally(node, name)
-                        || self.scopes.is_parameter(node, name)
-                        || self.scopes.is_lambda_parameter(node, name)
+                        || self.parameter_call(node, caller, name)
                 });
                 let shadowed = receiver.map(|name| {
-                    let imported = self.guard.is_import(node, name, ImportRoot::Module)
-                        || self.guard.is_import(node, name, ImportRoot::Package);
-                    let _ = (
-                        self.scopes.is_locally_imported(node, name),
-                        self.scopes.hides_constructor(node, name),
-                        crate::python::scope::is_import(node),
-                        crate::python::scope::local_import_names(node, self.file.source),
-                        self.scopes.constructor_origin(node, name),
-                    );
-                    !imported
+                    let (module, package) = self.guard.import_kind(node, name);
+                    !(module || package)
                 });
                 let instance = receiver.and_then(|name| self.instances.class_of(node, name));
                 let receiver_type = receiver_type.or_else(|| instance.map(str::to_owned));
@@ -171,8 +164,6 @@ impl<'e, 't> CallWalker<'e, 't> {
         }
     }
 
-    fn indirect_args(&mut self, _node: Node<'t>, _caller: &str) {}
-
     fn lookup(&self, caller: &str, name: &str) -> Option<String> {
         let mut scope = Some(caller);
         while let Some(current) = scope {
@@ -186,10 +177,7 @@ impl<'e, 't> CallWalker<'e, 't> {
             }
             scope = self.file.scope_parents.get(current).map(String::as_str);
         }
-        if let Some(id) = self.file.free.get(name) {
-            return Some(id.clone());
-        }
-        self.file.classes.get(name).cloned()
+        self.file.file_label(name)
     }
 
     fn self_method(&self, caller: &str, name: &str) -> Option<String> {
@@ -218,27 +206,32 @@ impl<'e, 't> CallWalker<'e, 't> {
         );
     }
 
-    fn locals(&mut self, caller: &str) -> HashSet<String> {
-        if let Some(locals) = self.locals.get(caller) {
-            return locals.clone();
+    fn is_local(&mut self, caller: &str, name: &str) -> bool {
+        self.file.is_local(caller, name)
+    }
+
+    fn parameter_call(&mut self, node: Node<'t>, caller: &str, name: &str) -> bool {
+        let key = (caller.to_owned(), name.to_owned());
+        let parameter = if let Some(hit) = self.parameters.get(&key) {
+            *hit
+        } else {
+            let hit = self.scopes.is_parameter(node, name);
+            self.parameters.insert(key, hit);
+            hit
+        };
+        parameter || self.scopes.is_lambda_parameter(node, name)
+    }
+
+    fn local_class(&mut self, caller: &str, name: &str) -> Option<String> {
+        if !self.types.contains_key(caller) {
+            let _ = self.types(caller);
         }
-        let mut locals: HashSet<String> = self
-            .file
-            .function_node(caller)
-            .map(|node| local_names(node, self.file.source, ComprehensionTargets::Exclude))
-            .unwrap_or_default()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        locals.extend(enclosing_locals(
-            caller,
-            self.file.source,
-            |id| self.file.function_node(id),
-            &self.file.scope_parents,
-            &self.file.lexical,
-        ));
-        self.locals.insert(caller.to_owned(), locals.clone());
-        locals
+        self.types.get(caller).and_then(|types| {
+            types
+                .get(name)
+                .and_then(|local| local.class())
+                .map(str::to_owned)
+        })
     }
 
     fn types(&mut self, caller: &str) -> HashMap<&'t str, crate::python::typing::LocalType<'t>> {

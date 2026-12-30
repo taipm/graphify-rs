@@ -1,14 +1,12 @@
 // Ported from graphify/extractors/engine.py:15586-15857 and graphify/extractors/engine.py:17617-17857
 // and graphify/extractors/engine.py:18132-18163
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
 use crate::python::Extractor;
-use crate::python::scope::{
-    ComprehensionTargets, enclosing_locals, local_names, module_bound_names,
-};
+use crate::python::scope::module_bound_names;
 use crate::schema::{Confidence, Edge, RawCall};
 use crate::syntax::{children, field_text, line, named_children, text};
 
@@ -27,20 +25,46 @@ struct IndirectWalker<'e, 't> {
     edges: Vec<Edge>,
     raw_calls: Vec<RawCall>,
     seen: HashSet<(String, String, String)>,
-    calls: &'e [Edge],
-    direct: &'e [RawCall],
+    called: HashMap<(&'e str, &'e str), usize>,
+    raw_called: HashMap<(&'e str, &'e str), usize>,
+    callable: HashMap<&'e str, bool>,
 }
 
 impl<'e, 't> IndirectWalker<'e, 't> {
     fn new(file: &'e Extractor<'t>, calls: &'e [Edge], direct: &'e [RawCall]) -> Self {
+        let mut called = HashMap::new();
+        for edge in calls.iter().filter(|edge| edge.relation == "calls") {
+            let line = location_line(edge.source_location.as_deref());
+            called
+                .entry((edge.source.as_str(), edge.target.as_str()))
+                .and_modify(|seen: &mut usize| *seen = (*seen).min(line))
+                .or_insert(line);
+        }
+        let mut raw_called = HashMap::new();
+        for raw in direct
+            .iter()
+            .filter(|raw| !raw.indirect && !raw.is_member_call)
+        {
+            let line = location_line(raw.source_location.as_deref());
+            raw_called
+                .entry((raw.caller_nid.as_str(), raw.callee.as_str()))
+                .and_modify(|seen: &mut usize| *seen = (*seen).min(line))
+                .or_insert(line);
+        }
+        let callable = file
+            .nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node.callable && !node.callable_class))
+            .collect();
         Self {
             file,
             locals: std::collections::HashMap::new(),
             edges: Vec::new(),
             raw_calls: Vec::new(),
             seen: HashSet::new(),
-            calls,
-            direct,
+            called,
+            raw_called,
+            callable,
         }
     }
 
@@ -67,8 +91,14 @@ impl<'e, 't> IndirectWalker<'e, 't> {
             }
             _ => {}
         }
-        for child in children(node) {
-            self.walk(child, caller);
+        let mut cursor = node.walk();
+        if cursor.goto_first_child() {
+            loop {
+                self.walk(cursor.node(), caller);
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
         }
     }
 
@@ -189,7 +219,7 @@ impl<'e, 't> IndirectWalker<'e, 't> {
             return;
         }
         let receiver = text(object, self.file.source);
-        if matches!(receiver, "self" | "cls") || self.locals(caller).contains(receiver) {
+        if matches!(receiver, "self" | "cls") || self.is_local(caller, receiver) {
             return;
         }
         let Some(callee) = field_text(attr, "attribute", self.file.source) else {
@@ -211,7 +241,7 @@ impl<'e, 't> IndirectWalker<'e, 't> {
     fn reference(&mut self, ident: Node<'t>, caller: &str, context: &str) {
         let written = text(ident, self.file.source);
         if matches!(written, "self" | "cls")
-            || self.locals(caller).contains(written)
+            || self.is_local(caller, written)
             || comprehension_binds(ident, written, self.file.source)
         {
             return;
@@ -240,18 +270,20 @@ impl<'e, 't> IndirectWalker<'e, 't> {
             return;
         }
         if let Some(target) = lookup(self.file, caller, name) {
-            let callable = self
-                .file
-                .nodes
-                .iter()
-                .find(|node| node.id == target)
-                .is_some_and(|node| node.callable && !node.callable_class);
-            let already_called = self.calls.iter().any(|edge| {
-                edge.relation == "calls" && edge.source == caller && edge.target == target
-            }) || self
-                .direct
-                .iter()
-                .any(|raw| !raw.indirect && raw.caller_nid == caller && raw.callee == name);
+            let callable = self.callable.get(target.as_str()).copied().unwrap_or(false);
+            // Upstream records a resolved direct-call pair while walking the
+            // body, then skips a later by-name reference to that same target.
+            // A member call such as `server.list_tools()` is not that pair, and
+            // a call that appears after the reference has not been seen yet
+            // (engine.py:15638, 17303).
+            let already_called = self
+                .called
+                .get(&(caller, target.as_str()))
+                .is_some_and(|seen| *seen <= line)
+                || self
+                    .raw_called
+                    .get(&(caller, name))
+                    .is_some_and(|seen| *seen <= line);
             if callable && target != caller && !already_called {
                 self.edges.push(Edge {
                     source: caller.to_owned(),
@@ -281,27 +313,14 @@ impl<'e, 't> IndirectWalker<'e, 't> {
         }
     }
 
-    fn locals(&mut self, caller: &str) -> HashSet<String> {
-        if let Some(locals) = self.locals.get(caller) {
-            return locals.clone();
+    fn is_local(&mut self, caller: &str, name: &str) -> bool {
+        if caller == self.file.file_id {
+            return self
+                .locals
+                .get(caller)
+                .is_some_and(|locals| locals.contains(name));
         }
-        let mut locals: HashSet<String> = self
-            .file
-            .function_node(caller)
-            .map(|node| local_names(node, self.file.source, ComprehensionTargets::Exclude))
-            .unwrap_or_default()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        locals.extend(enclosing_locals(
-            caller,
-            self.file.source,
-            |id| self.file.function_node(id),
-            &self.file.scope_parents,
-            &self.file.lexical,
-        ));
-        self.locals.insert(caller.to_owned(), locals.clone());
-        locals
+        self.file.is_local(caller, name)
     }
 }
 
@@ -313,10 +332,14 @@ fn lookup(file: &Extractor, caller: &str, name: &str) -> Option<String> {
         }
         scope = file.scope_parents.get(current).map(String::as_str);
     }
-    file.free
-        .get(name)
-        .cloned()
-        .or_else(|| file.classes.get(name).cloned())
+    file.file_label(name)
+}
+
+fn location_line(location: Option<&str>) -> usize {
+    location
+        .and_then(|location| location.strip_prefix('L'))
+        .and_then(|line| line.parse().ok())
+        .unwrap_or(0)
 }
 
 fn comprehension_binds(node: Node, name: &str, source: &str) -> bool {
