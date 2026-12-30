@@ -88,7 +88,7 @@ mod tests {
         let _ = fs::remove_dir_all(&large);
         assert!(small_ops > 0, "resolution counter stayed at zero");
         assert!(
-            large_ops <= small_ops * 3,
+            large_ops <= small_ops * 5 / 2,
             "doubling grew from {small_ops} ops to {large_ops} ops"
         );
     }

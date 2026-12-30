@@ -206,6 +206,7 @@ impl MemberIndex {
     fn inherited_method(&self, owner: &str, callee: &str) -> Option<String> {
         let mut current = owner.to_owned();
         for _ in 0..16 {
+            crate::resolve::ts_ops::bump(1);
             if let Some(target) = self.methods.get(&(current.clone(), callee.to_owned())) {
                 return Some(target.clone());
             }
@@ -262,6 +263,7 @@ impl MemberIndex {
                 continue;
             };
             for (id, label, callable) in nodes {
+                crate::resolve::ts_ops::bump(1);
                 if *callable && !label.starts_with('.') && label.trim_end_matches("()") == callee {
                     matches.push(id.clone());
                 }

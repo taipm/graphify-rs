@@ -175,6 +175,7 @@ fn retarget_reexports(corpus: &mut FileExtraction, symbols: &HashMap<(String, St
             })
             .collect();
         for file in files {
+            crate::resolve::ts_ops::bump(1);
             if let Some(id) = lookup_export_ci(symbols, corpus, &file, &name) {
                 updates.push((index, id));
                 break;
@@ -203,6 +204,7 @@ fn resolve_imported_refs(corpus: &mut FileExtraction) {
         .collect();
     let mut updates = Vec::new();
     for (slot, edge) in corpus.edges.iter().enumerate() {
+        crate::resolve::ts_ops::bump(1);
         if edge.relation != "references".into() {
             continue;
         }
@@ -279,6 +281,7 @@ fn walk_facts(node: tree_sitter::Node, ctx: &FactCtx, extra: &mut Vec<Edge>) {
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
+        crate::resolve::ts_ops::bump(1);
         walk_facts(child, ctx, extra);
     }
 }
@@ -298,6 +301,7 @@ fn bind_import(node: tree_sitter::Node, ctx: &FactCtx, extra: &mut Vec<Edge>) {
         }
     }
     for (imported, _) in named_pairs(node, ctx.source, "import_specifier") {
+        crate::resolve::ts_ops::bump(1);
         if let Some(id) = lookup_export(ctx.symbols, ctx.corpus, &target, &imported) {
             extra.push(symbol_import(ctx.file_id, &id, ctx.path, line));
         }
@@ -329,6 +333,7 @@ fn heritage(
             let mut saw = false;
             let mut inner = child.walk();
             for clause in child.children(&mut inner) {
+                crate::resolve::ts_ops::bump(1);
                 if clause.kind() == "extends_clause" {
                     saw = true;
                     emit_heritage(&class_id, clause, source, path, corpus, extra, "inherits");
@@ -358,6 +363,7 @@ fn emit_heritage(
     let line = clause.start_position().row + 1;
     let mut cursor = clause.walk();
     for child in clause.named_children(&mut cursor) {
+        crate::resolve::ts_ops::bump(1);
         let raw = crate::syntax::text(child, source);
         let name = raw
             .split('<')
