@@ -20,9 +20,9 @@ TypeScript and JavaScript extraction is beta and off by default. Pass `--experim
 
 Known gaps while the flag is experimental:
 
-- Desktop holdout inferred recall is 66.7%.
+- Desktop holdout extracted recall is 97.633%, and inferred recall is 66.7%.
 - 308 calls and 213 `indirect_call` edges are still missing on that holdout.
-- A JSON default import can emit a `re_exports` edge.
+- A re-export of a JSON default import is not emitted yet.
 - The jsonl corpus has an extra `.on()` edge.
 - Mixed-repo extraction is about 2.5x the `main` wall time.
 

@@ -126,6 +126,7 @@ fn retarget_type_calls(corpus: &mut FileExtraction) {
         })
         .collect();
     for edge in &mut corpus.edges {
+        crate::resolve::ts_ops::bump(1);
         if edge.relation.as_ref() != "calls" || !types.contains(edge.target.as_ref()) {
             continue;
         }
@@ -253,6 +254,7 @@ impl CallSites {
         let location = edge.source_location.clone().unwrap_or_default();
         if let Some(slots) = self.by_site.get(&(edge.source.to_string(), location)) {
             for (from_extra, slot) in slots {
+                crate::resolve::ts_ops::bump(1);
                 let seen = if *from_extra {
                     &extra[*slot]
                 } else {

@@ -93,8 +93,10 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     modules::bind_imports(&mut corpus, &crates);
     stubs::rewire(&mut corpus, &stubs, &crates, root);
     py_imports::bind(root, &mut corpus);
-    ts_imports::bind(root, &mut corpus);
-    ts_calls::resolve(root, &mut corpus);
+    if crate::experimental_ts() {
+        ts_imports::bind(root, &mut corpus);
+        ts_calls::resolve(root, &mut corpus);
+    }
     calls::resolve(&mut corpus, &crates);
     py_uses::resolve(root, &mut corpus);
     let resolved = members::resolve(&corpus);
@@ -102,7 +104,9 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     let resolved = associated::resolve(&corpus, &crates);
     corpus.edges.extend(resolved);
     python::resolve(root, &mut corpus);
-    typescript::resolve(root, &mut corpus);
+    if crate::experimental_ts() {
+        typescript::resolve(root, &mut corpus);
+    }
     blood_dispatch::resolve(&mut corpus);
     blood_collapse::collapse(&mut corpus);
     swift_merge::merge(&mut corpus);
