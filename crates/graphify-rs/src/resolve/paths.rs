@@ -33,6 +33,8 @@ pub fn language(path: &str) -> Option<Language> {
         Some(Language::Blood)
     } else if path.ends_with(".swift") {
         Some(Language::Swift)
+    } else if crate::typescript::is_js_ts(path) {
+        Some(Language::TypeScript)
     } else {
         None
     }

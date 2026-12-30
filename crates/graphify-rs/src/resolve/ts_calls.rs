@@ -1,0 +1,168 @@
+// Ported from graphify/extract.py:15779-15820 and graphify/extract.py:16425-16468
+
+use std::collections::{HashMap, HashSet};
+
+use crate::schema::{Confidence, Edge, FileExtraction, RawCall};
+use crate::typescript::is_js_ts;
+
+pub fn resolve(corpus: &mut FileExtraction) {
+    let pending: Vec<RawCall> = corpus
+        .raw_calls
+        .iter()
+        .filter(|call| is_js_ts(&call.source_file))
+        .cloned()
+        .collect();
+    corpus.raw_calls.retain(|call| !is_js_ts(&call.source_file));
+    let by_name = index_names(corpus);
+    let imports = import_index(corpus);
+    let mut extra = Vec::new();
+    for call in pending {
+        if call.is_member_call {
+            corpus.raw_calls.push(call);
+            continue;
+        }
+        if let Some(edge) = resolve_one(&call, &by_name, &imports, corpus) {
+            extra.push(edge);
+        }
+    }
+    corpus.edges.extend(extra);
+}
+
+fn resolve_one(
+    call: &RawCall,
+    by_name: &HashMap<String, Vec<usize>>,
+    imports: &HashSet<(String, String)>,
+    corpus: &FileExtraction,
+) -> Option<Edge> {
+    let candidates = by_name.get(&call.callee)?;
+    let nodes: Vec<&crate::schema::Node> = candidates
+        .iter()
+        .filter_map(|index| corpus.nodes.get(*index))
+        .filter(|node| is_js_ts(&node.source_file) || node.source_file.is_empty())
+        .collect();
+    let same: Vec<&crate::schema::Node> = nodes
+        .iter()
+        .copied()
+        .filter(|node| node.source_file == call.source_file)
+        .collect();
+    if let [target] = same.as_slice() {
+        return Some(call_edge(
+            call,
+            constructor_id(corpus, &target.id).unwrap_or(target.id.as_str()),
+            Confidence::Extracted,
+        ));
+    }
+    let direct: Vec<&crate::schema::Node> = nodes
+        .iter()
+        .copied()
+        .filter(|node| {
+            node.source_file != call.source_file
+                && imports.contains(&(call.source_file.clone(), node.id.clone()))
+        })
+        .collect();
+    let imported: Vec<&crate::schema::Node> = if direct.is_empty() {
+        nodes
+            .iter()
+            .copied()
+            .filter(|node| {
+                node.source_file != call.source_file
+                    && file_imported(corpus, &call.source_file, &node.source_file)
+            })
+            .collect()
+    } else {
+        direct
+    };
+    match imported.as_slice() {
+        [target] => Some(call_edge(
+            call,
+            constructor_id(corpus, &target.id).unwrap_or(target.id.as_str()),
+            Confidence::Extracted,
+        )),
+        [] => None,
+        _ => imported
+            .iter()
+            .copied()
+            .find(|node| node.source_file == call.source_file)
+            .map(|target| call_edge(call, &target.id, Confidence::Extracted)),
+    }
+}
+
+fn constructor_id<'a>(corpus: &'a FileExtraction, class_id: &str) -> Option<&'a str> {
+    corpus.edges.iter().find_map(|edge| {
+        (edge.relation == "method" && edge.source == class_id)
+            .then_some(edge.target.as_str())
+            .filter(|target| {
+                corpus
+                    .nodes
+                    .iter()
+                    .any(|node| node.id == *target && node.label == ".constructor()")
+            })
+    })
+}
+
+fn file_imported(corpus: &FileExtraction, from: &str, to: &str) -> bool {
+    let Some(from_id) = file_id(corpus, from) else {
+        return false;
+    };
+    let Some(to_id) = file_id(corpus, to) else {
+        return false;
+    };
+    corpus.edges.iter().any(|edge| {
+        edge.source == from_id
+            && edge.target == to_id
+            && (edge.relation == "imports_from" || edge.relation == "re_exports")
+    })
+}
+
+fn file_id<'a>(corpus: &'a FileExtraction, path: &str) -> Option<&'a str> {
+    corpus.nodes.iter().find_map(|node| {
+        (node.source_file == path && node.label == file_name(path)).then_some(node.id.as_str())
+    })
+}
+
+fn index_names(corpus: &FileExtraction) -> HashMap<String, Vec<usize>> {
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, node) in corpus.nodes.iter().enumerate() {
+        if !is_js_ts(&node.source_file) {
+            continue;
+        }
+        let name = node.label.trim_end_matches("()").trim_start_matches('.');
+        if name.is_empty() {
+            continue;
+        }
+        by_name.entry(name.to_owned()).or_default().push(index);
+    }
+    by_name
+}
+
+fn import_index(corpus: &FileExtraction) -> HashSet<(String, String)> {
+    corpus
+        .edges
+        .iter()
+        .filter(|edge| edge.relation == "imports" || edge.relation == "re_exports")
+        .map(|edge| (edge.source_file.clone(), edge.target.clone()))
+        .collect()
+}
+
+fn call_edge(call: &RawCall, target: &str, confidence: Confidence) -> Edge {
+    Edge {
+        source: call.caller_nid.clone(),
+        target: target.to_owned(),
+        relation: "calls".to_owned(),
+        context: Some("call".to_owned()),
+        confidence,
+        confidence_score: Some(if confidence == Confidence::Inferred {
+            0.85
+        } else {
+            1.0
+        }),
+        source_file: call.source_file.clone(),
+        source_location: call.source_location.clone(),
+        weight: Some(1.0),
+        ..Edge::default()
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}

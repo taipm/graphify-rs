@@ -12,16 +12,30 @@ pub enum Language {
     Python,
     Blood,
     Swift,
+    TypeScript,
+    Config,
 }
 
 impl Language {
     pub fn from_path(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.to_str()?;
+        if name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts") {
+            return None;
+        }
+        if name == "package.json"
+            || name == "jsconfig.json"
+            || name == "tsconfig.json"
+            || (name.starts_with("tsconfig.") && name.ends_with(".json"))
+        {
+            return Some(Self::Config);
+        }
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         match extension.as_str() {
             "rs" => Some(Self::Rust),
             "py" | "pyi" => Some(Self::Python),
             "blood" => Some(Self::Blood),
             "swift" => Some(Self::Swift),
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Self::TypeScript),
             _ => None,
         }
     }
