@@ -15,6 +15,12 @@ mod py_members;
 mod python;
 mod scope;
 mod stubs;
+mod swift_dispatch;
+mod swift_members;
+mod swift_merge;
+mod ts_aliases;
+mod ts_imports;
+mod ts_members;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -47,6 +53,12 @@ pub fn resolve(root: &Path, extractions: Vec<FileExtraction>) -> FileExtraction 
     let resolved = associated::resolve(&corpus, &crates);
     corpus.edges.extend(resolved);
     python::resolve(root, &mut corpus);
+    swift_merge::merge(&mut corpus);
+    swift_members::resolve(&mut corpus);
+    swift_dispatch::resolve(&mut corpus);
+    ts_imports::bind(root, &mut corpus);
+    ts_aliases::apply(root, &mut corpus);
+    ts_members::resolve(&mut corpus);
 
     finish(&mut corpus);
     corpus
