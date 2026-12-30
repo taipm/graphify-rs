@@ -16,6 +16,7 @@ mod props;
 mod rationale;
 mod receivers;
 mod require;
+mod shadow;
 mod types;
 
 use std::collections::{HashMap, HashSet};

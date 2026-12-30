@@ -11,6 +11,7 @@ thread_local! {
 
 pub(super) fn clear_binding_memo() {
     BINDING_MEMO.with(|memo| memo.borrow_mut().clear());
+    crate::typescript::shadow::clear_callable_memo();
 }
 
 pub(super) fn binds(scope: Node, name: &str, source: &str) -> bool {

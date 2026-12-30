@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use crate::schema::{Confidence, Edge, FileExtraction};
 use crate::typescript::is_js_ts;
 
-pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
+pub fn resolve(root: &Path, corpus: &mut FileExtraction) {
     let pending: Vec<_> = corpus
         .raw_calls
         .iter()
@@ -18,7 +18,7 @@ pub fn resolve(_root: &Path, corpus: &mut FileExtraction) {
     corpus
         .raw_calls
         .retain(|call| !(is_js_ts(&call.source_file) && call.is_member_call));
-    let index = MemberIndex::new(corpus);
+    let index = MemberIndex::new(root, corpus);
     let extra: Vec<Edge> = pending
         .par_iter()
         .filter_map(|call| resolve_member(&index, call))
@@ -85,11 +85,11 @@ struct MemberIndex {
     file_nodes: HashMap<String, String>,
     imported_symbols: HashSet<(String, String)>,
     imported_files: HashMap<String, HashSet<String>>,
-    file_imports: HashMap<String, Vec<String>>,
+    namespaces: HashMap<(String, String), String>,
 }
 
 impl MemberIndex {
-    fn new(corpus: &FileExtraction) -> Self {
+    fn new(_root: &Path, corpus: &FileExtraction) -> Self {
         let shared = crate::resolve::ts_resolve_index::current(corpus);
         let labels: HashMap<&str, (&str, &str, bool, bool)> = shared
             .nodes
@@ -111,7 +111,6 @@ impl MemberIndex {
         let mut contains_parent = HashMap::new();
         let mut imported_symbols = HashSet::new();
         let mut imported_files: HashMap<String, HashSet<String>> = HashMap::new();
-        let mut file_imports: HashMap<String, Vec<String>> = HashMap::new();
         crate::resolve::ts_ops::bump(corpus.edges.len() as u64);
         for edge in &corpus.edges {
             match edge.relation.as_ref() {
@@ -139,10 +138,6 @@ impl MemberIndex {
                     if let Some((label, file, _, _)) = labels.get(edge.target.as_ref())
                         && *label == file_label(file)
                     {
-                        file_imports
-                            .entry(edge.source_file.to_string())
-                            .or_default()
-                            .push((*file).to_owned());
                         imported_files
                             .entry(edge.source_file.to_string())
                             .or_default()
@@ -183,7 +178,7 @@ impl MemberIndex {
             file_nodes,
             imported_symbols,
             imported_files,
-            file_imports,
+            namespaces: namespace_imports(),
         }
     }
 
@@ -252,8 +247,10 @@ impl MemberIndex {
     }
 
     fn namespace_member(&self, path: &str, receiver: &str, callee: &str) -> Option<String> {
-        let _ = receiver;
-        let imported = self.file_imports.get(path)?;
+        let imported = self
+            .namespaces
+            .get(&(path.to_owned(), receiver.to_owned()))?;
+        let imported = std::slice::from_ref(imported);
         let mut matches = Vec::new();
         let mut seen = HashSet::new();
         for file in imported {
@@ -276,6 +273,35 @@ impl MemberIndex {
             _ => None,
         }
     }
+}
+
+type NamespaceMap = HashMap<(u64, String, String), String>;
+
+static NAMESPACES: std::sync::LazyLock<std::sync::Mutex<NamespaceMap>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+fn namespaces() -> std::sync::MutexGuard<'static, NamespaceMap> {
+    match NAMESPACES.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+pub(crate) fn remember_namespace(path: &str, local: &str, module: &str) {
+    let generation = crate::resolve::ts_parse::generation();
+    namespaces().insert(
+        (generation, path.to_owned(), local.to_owned()),
+        module.to_owned(),
+    );
+}
+
+fn namespace_imports() -> HashMap<(String, String), String> {
+    let generation = crate::resolve::ts_parse::generation();
+    namespaces()
+        .iter()
+        .filter(|((found, _, _), _)| *found == generation)
+        .map(|((_, path, local), module)| ((path.clone(), local.clone()), module.clone()))
+        .collect()
 }
 
 fn file_label(path: &str) -> &str {
